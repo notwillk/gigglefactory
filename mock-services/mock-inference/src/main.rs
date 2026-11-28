@@ -7,6 +7,10 @@
 //!   JSON completion or, with `"stream": true`, as SSE chunks ending in
 //!   `data: [DONE]`. With `stream_options.include_usage`, a usage chunk comes
 //!   just before `[DONE]`.
+//! - Scripted tool mode: when a request offers `tools` and holds no `tool`
+//!   result yet, it calls the first tool (arguments: each required
+//!   property's first `enum` value, or `"mock"`). After a `tool` result, it
+//!   replies `tool said: <result>`.
 //! - Records every authorized chat completion request body;
 //!   `GET /_mock/requests` returns them as a JSON array, oldest first.
 
@@ -133,18 +137,60 @@ async fn chat_completions(
         .find(|m| m["role"] == "user")
         .map(|m| text_of(&m["content"]))
         .unwrap_or_default();
-    let reply = format!("echo: {last_user}");
     let prompt_tokens: usize = messages
         .iter()
         .map(|m| text_of(&m["content"]).split_whitespace().count())
         .sum();
+    let streaming = request["stream"].as_bool().unwrap_or(false);
+    let include_usage = request["stream_options"]["include_usage"]
+        .as_bool()
+        .unwrap_or(false);
+
+    // Scripted tool mode: offered tools and no tool result yet -> call the
+    // first tool, with arguments built from its schema.
+    let offered = request["tools"].as_array().filter(|t| !t.is_empty());
+    let has_tool_result = messages.iter().any(|m| m["role"] == "tool");
+    if let (Some(tools), false) = (offered, has_tool_result) {
+        let function = &tools[0]["function"];
+        let name = function["name"].as_str().unwrap_or("tool").to_string();
+        let arguments = mock_arguments(&function["parameters"]).to_string();
+        let usage = usage(prompt_tokens, 1);
+        if streaming {
+            return tool_call_stream(&model, &name, &arguments, include_usage.then_some(usage));
+        }
+        return Json(json!({
+            "id": "chatcmpl-mock",
+            "object": "chat.completion",
+            "created": 0,
+            "model": model,
+            "choices": [{
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": null,
+                    "tool_calls": [{
+                        "id": TOOL_CALL_ID,
+                        "type": "function",
+                        "function": { "name": name, "arguments": arguments }
+                    }]
+                },
+                "finish_reason": "tool_calls"
+            }],
+            "usage": usage
+        }))
+        .into_response();
+    }
+
+    let reply = match messages.last() {
+        Some(last) if last["role"] == "tool" => {
+            format!("tool said: {}", text_of(&last["content"]))
+        }
+        _ => format!("echo: {last_user}"),
+    };
     let completion_tokens = reply.split_whitespace().count();
 
-    if request["stream"].as_bool().unwrap_or(false) {
-        let usage = request["stream_options"]["include_usage"]
-            .as_bool()
-            .unwrap_or(false)
-            .then(|| usage(prompt_tokens, completion_tokens));
+    if streaming {
+        let usage = include_usage.then(|| usage(prompt_tokens, completion_tokens));
         return stream(&model, &reply, usage);
     }
     Json(json!({
@@ -181,6 +227,75 @@ fn usage(prompt_tokens: usize, completion_tokens: usize) -> Value {
         "completion_tokens": completion_tokens,
         "total_tokens": prompt_tokens + completion_tokens
     })
+}
+
+const TOOL_CALL_ID: &str = "call_mock_1";
+
+/// Arguments for a scripted tool call: each required property gets its
+/// schema's first `enum` value, or `"mock"`.
+fn mock_arguments(schema: &Value) -> Value {
+    let mut arguments = serde_json::Map::new();
+    for name in schema["required"].as_array().into_iter().flatten() {
+        let Some(name) = name.as_str() else { continue };
+        let property = &schema["properties"][name];
+        let value = property["enum"]
+            .get(0)
+            .cloned()
+            .unwrap_or_else(|| json!("mock"));
+        arguments.insert(name.to_string(), value);
+    }
+    Value::Object(arguments)
+}
+
+/// A streamed tool call: the arguments arrive in two fragments.
+fn tool_call_stream(model: &str, name: &str, arguments: &str, usage: Option<Value>) -> Response {
+    let chunk = |delta: Value, finish: Value| {
+        let event = json!({
+            "id": "chatcmpl-mock",
+            "object": "chat.completion.chunk",
+            "created": 0,
+            "model": model,
+            "choices": [{ "index": 0, "delta": delta, "finish_reason": finish }]
+        });
+        format!("data: {event}\n\n")
+    };
+    let mut mid = arguments.len() / 2;
+    while !arguments.is_char_boundary(mid) {
+        mid += 1;
+    }
+    let (first, second) = arguments.split_at(mid);
+    let mut events = vec![chunk(
+        json!({ "role": "assistant", "content": null, "tool_calls": [{
+            "index": 0, "id": TOOL_CALL_ID, "type": "function",
+            "function": { "name": name, "arguments": "" }
+        }]}),
+        Value::Null,
+    )];
+    for part in [first, second] {
+        events.push(chunk(
+            json!({ "tool_calls": [{ "index": 0, "function": { "arguments": part } }] }),
+            Value::Null,
+        ));
+    }
+    events.push(chunk(json!({}), json!("tool_calls")));
+    if let Some(usage) = usage {
+        let event = json!({
+            "id": "chatcmpl-mock",
+            "object": "chat.completion.chunk",
+            "created": 0,
+            "model": model,
+            "choices": [],
+            "usage": usage
+        });
+        events.push(format!("data: {event}\n\n"));
+    }
+    events.push("data: [DONE]\n\n".to_string());
+    let body = futures_util::stream::iter(events.into_iter().map(Ok::<_, Infallible>));
+    Response::builder()
+        .header(header::CONTENT_TYPE, "text/event-stream")
+        .header(header::CACHE_CONTROL, "no-cache")
+        .body(Body::from_stream(body))
+        .expect("valid response")
 }
 
 fn stream(model: &str, reply: &str, usage: Option<Value>) -> Response {

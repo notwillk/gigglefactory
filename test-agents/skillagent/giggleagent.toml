@@ -1,0 +1,11 @@
+# Agent project manifest for gigglefactory (spike format).
+[agent]
+name = "skillagent"
+runtime = "agent"
+# The system prompt, embedded unmodified at build time.
+instructions = "instructions.md"
+client_system_prompt = "append"
+# Static skills: compiled into the giggleagent, activated with the `skill` tool.
+skills = ["skills/pirate-voice"]
+# Default turn cap per request; `skillagent --max-turns <n>` overrides it.
+max_turns = 8

@@ -87,10 +87,17 @@ async fn chat_completions(State(agent): State<Arc<AgentDefinition>>, body: Bytes
 
     if request["stream"].as_bool().unwrap_or(false) {
         eprintln!("{}: POST /v1/chat/completions (stream)", agent.name);
-        let name = agent.name.clone();
+        let mut state = StreamState {
+            model: agent.name.clone(),
+            id,
+            created,
+            role_sent: false,
+            usage: Usage::default(),
+            last: None,
+        };
         let frames = events
             .filter_map(move |event| {
-                let frame = stream_frame(&name, &id, created, event);
+                let frame = state.frame(event);
                 async move { frame }
             })
             .map(Ok::<_, Infallible>);
@@ -103,7 +110,7 @@ async fn chat_completions(State(agent): State<Arc<AgentDefinition>>, body: Bytes
 
     let reply = final_reply(events).await;
     let response = match reply {
-        Some(reply) if !failed(&reply) => Json(json!({
+        Some((reply, total)) if !failed(&reply) => Json(json!({
             "id": id,
             "object": "chat.completion",
             "created": created,
@@ -113,10 +120,10 @@ async fn chat_completions(State(agent): State<Arc<AgentDefinition>>, body: Bytes
                 "message": { "role": "assistant", "content": reply.text() },
                 "finish_reason": finish_reason(reply.stop_reason),
             }],
-            "usage": usage(&reply.usage),
+            "usage": usage(&total),
         }))
         .into_response(),
-        Some(reply) => error(
+        Some((reply, _)) => error(
             StatusCode::BAD_GATEWAY,
             "upstream_error",
             reply
@@ -200,60 +207,102 @@ fn text_of(content: &Value) -> String {
     }
 }
 
-async fn final_reply(mut events: giggle_core::AgentEventStream) -> Option<AssistantMessage> {
+/// Run to the end: the last turn's message (the reply) and usage summed over
+/// every turn. Tool calls in between stay on the server.
+async fn final_reply(
+    mut events: giggle_core::AgentEventStream,
+) -> Option<(AssistantMessage, Usage)> {
+    let mut reply = None;
+    let mut total = Usage::default();
     while let Some(event) = events.next().await {
-        if let AgentEvent::TurnEnd { message } = event {
-            return Some(message);
+        if let AgentEvent::TurnEnd { message, .. } = event {
+            add_usage(&mut total, &message.usage);
+            reply = Some(message);
         }
     }
-    None
+    reply.map(|reply| (reply, total))
 }
 
-/// One agent event as an SSE frame, if it maps to one.
-fn stream_frame(model: &str, id: &str, created: u64, event: AgentEvent) -> Option<String> {
-    let chunk = |delta: Value, finish: Value, usage: Option<Value>| {
+fn add_usage(total: &mut Usage, usage: &Usage) {
+    total.input += usage.input;
+    total.output += usage.output;
+    total.cache_read += usage.cache_read;
+    total.cache_write += usage.cache_write;
+    total.total_tokens += usage.total_tokens;
+}
+
+/// Maps a run's events (possibly several turns) to SSE frames: one role
+/// chunk, the text of every turn, then a finish chunk with summed usage (or
+/// an error) and `[DONE]` when the run ends.
+struct StreamState {
+    model: String,
+    id: String,
+    created: u64,
+    role_sent: bool,
+    usage: Usage,
+    last: Option<AssistantMessage>,
+}
+
+impl StreamState {
+    fn chunk(&self, delta: Value, finish: Value, usage: Option<Value>) -> String {
         let mut chunk = json!({
-            "id": id,
+            "id": self.id,
             "object": "chat.completion.chunk",
-            "created": created,
-            "model": model,
+            "created": self.created,
+            "model": self.model,
             "choices": [{ "index": 0, "delta": delta, "finish_reason": finish }],
         });
         if let Some(usage) = usage {
             chunk["usage"] = usage;
         }
         format!("data: {chunk}\n\n")
-    };
-    match event {
-        AgentEvent::MessageStart {
-            message: Message::Assistant(_),
-        } => Some(chunk(
-            json!({ "role": "assistant", "content": "" }),
-            Value::Null,
-            None,
-        )),
-        AgentEvent::MessageUpdate {
-            assistant_message_event:
-                giggle_inference::AssistantMessageEvent::TextDelta { delta, .. },
-            ..
-        } => Some(chunk(json!({ "content": delta }), Value::Null, None)),
-        AgentEvent::TurnEnd { message } if failed(&message) => {
-            let body = error_body(
-                "upstream_error",
-                message
-                    .error_message
-                    .as_deref()
-                    .unwrap_or("the model call failed"),
-            );
-            Some(format!("data: {body}\n\n"))
+    }
+
+    fn frame(&mut self, event: AgentEvent) -> Option<String> {
+        match event {
+            AgentEvent::MessageStart {
+                message: Message::Assistant(_),
+            } if !self.role_sent => {
+                self.role_sent = true;
+                Some(self.chunk(
+                    json!({ "role": "assistant", "content": "" }),
+                    Value::Null,
+                    None,
+                ))
+            }
+            AgentEvent::MessageUpdate {
+                assistant_message_event:
+                    giggle_inference::AssistantMessageEvent::TextDelta { delta, .. },
+                ..
+            } => Some(self.chunk(json!({ "content": delta }), Value::Null, None)),
+            AgentEvent::TurnEnd { message, .. } => {
+                add_usage(&mut self.usage, &message.usage);
+                self.last = Some(message);
+                None
+            }
+            AgentEvent::AgentEnd { .. } => {
+                let end = match &self.last {
+                    Some(last) if failed(last) => {
+                        let body = error_body(
+                            "upstream_error",
+                            last.error_message
+                                .as_deref()
+                                .unwrap_or("the model call failed"),
+                        );
+                        format!("data: {body}\n\n")
+                    }
+                    last => self.chunk(
+                        json!({}),
+                        json!(finish_reason(
+                            last.as_ref().map_or(StopReason::Stop, |m| m.stop_reason)
+                        )),
+                        Some(usage(&self.usage)),
+                    ),
+                };
+                Some(format!("{end}data: [DONE]\n\n"))
+            }
+            _ => None,
         }
-        AgentEvent::TurnEnd { message } => Some(chunk(
-            json!({}),
-            json!(finish_reason(message.stop_reason)),
-            Some(usage(&message.usage)),
-        )),
-        AgentEvent::AgentEnd { .. } => Some("data: [DONE]\n\n".into()),
-        _ => None,
     }
 }
 
@@ -295,9 +344,9 @@ mod tests {
             name: "a".into(),
             instructions: "Be brief.\n".into(),
             client_system_prompt: ClientSystemPrompt::Append,
-            config: AgentLoopConfig {
-                api: Arc::new(giggle_inference::openai_completions::OpenAiCompletions::new()),
-                model: Model {
+            config: AgentLoopConfig::new(
+                Arc::new(giggle_inference::openai_completions::OpenAiCompletions::new()),
+                Model {
                     id: "m".into(),
                     name: "m".into(),
                     api: "openai-completions".into(),
@@ -306,8 +355,8 @@ mod tests {
                     context_window: None,
                     max_tokens: None,
                 },
-                options: StreamOptions::default(),
-            },
+                StreamOptions::default(),
+            ),
         }
     }
 

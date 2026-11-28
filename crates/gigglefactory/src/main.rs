@@ -1,9 +1,9 @@
 //! gigglefactory: compiles an agent project into a giggleagent binary.
 //!
 //! Two runtimes so far:
-//! - `agent` (default): the layered runtime, built from giggle-inference,
-//!   giggle-core and giggle-ux-openai, with the project's instructions baked
-//!   in as the system prompt.
+//! - `agent` (default): the layered runtime (giggle-inference, giggle-core,
+//!   giggle-harness, giggle-ux-openai), with the project's instructions as
+//!   the system prompt and its static skills embedded (giggle-embed).
 //! - `proxy`: the original spike, a raw OpenAI-spec proxy.
 
 use anyhow::{Context, Result, bail};
@@ -63,7 +63,18 @@ struct AgentSection {
     instructions: Option<PathBuf>,
     /// How a client's own system messages combine with the instructions.
     client_system_prompt: Option<ClientSystemPrompt>,
+    /// Static skills: skill directories, relative to the project.
+    skills: Option<Vec<PathBuf>>,
+    /// Default turn cap; the giggleagent's `--max-turns` overrides it.
+    max_turns: Option<u32>,
 }
+
+/// The default for `max_turns` when the manifest leaves it out.
+const DEFAULT_MAX_TURNS: u32 = 16;
+
+/// Files in a skill directory that belong to gigglefactory, not to the spec
+/// (see docs/design/skills.md); they are never embedded.
+const NOT_SPEC_FILES: [&str; 2] = ["giggle.toml", "giggle"];
 
 #[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -144,8 +155,14 @@ fn build(project: &Path, release: bool) -> Result<()> {
 }
 
 fn generate_proxy(agent: &AgentSection) -> Result<Generated> {
-    if agent.instructions.is_some() || agent.client_system_prompt.is_some() {
-        bail!("`instructions` and `client_system_prompt` only apply to runtime = \"agent\"");
+    if agent.instructions.is_some()
+        || agent.client_system_prompt.is_some()
+        || agent.skills.is_some()
+        || agent.max_turns.is_some()
+    {
+        bail!(
+            "`instructions`, `client_system_prompt`, `skills` and `max_turns` only apply to runtime = \"agent\""
+        );
     }
     let fill = |template: &str| template.replace("{{name}}", &agent.name).into_bytes();
     Ok(Generated {
@@ -181,11 +198,18 @@ fn generate_agent(project: &Path, agent: &AgentSection) -> Result<Generated> {
     if crates_dir.contains(['"', '\\']) {
         bail!("unsupported characters in the crates path {crates_dir}");
     }
+    let max_turns = agent.max_turns.unwrap_or(DEFAULT_MAX_TURNS);
+    if max_turns == 0 {
+        bail!("`max_turns` must be at least 1");
+    }
+    let skills = skills_code(project, agent.skills.as_deref().unwrap_or_default())?;
     let fill = |template: &str| {
         template
             .replace("{{name}}", &agent.name)
             .replace("{{crates_dir}}", &crates_dir)
             .replace("{{client_system_prompt}}", "Append")
+            .replace("{{max_turns}}", &max_turns.to_string())
+            .replace("{{skills}}", &skills)
             .into_bytes()
     };
     Ok(Generated {
@@ -195,6 +219,79 @@ fn generate_agent(project: &Path, agent: &AgentSection) -> Result<Generated> {
             ("instructions.md", instructions),
         ],
     })
+}
+
+/// Validate each static skill and generate the `EmbeddedSkill` entries that
+/// embed its spec files unmodified with `include_bytes!`.
+fn skills_code(project: &Path, skills: &[PathBuf]) -> Result<String> {
+    let mut code = String::new();
+    let mut names: Vec<String> = Vec::new();
+    for path in skills {
+        let dir = project
+            .join(path)
+            .canonicalize()
+            .with_context(|| format!("skill directory {} not found", path.display()))?;
+        let dir_name = dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .with_context(|| format!("skill directory {} has no usable name", dir.display()))?
+            .to_string();
+        let skill_md = dir.join("SKILL.md");
+        let text = fs::read_to_string(&skill_md)
+            .with_context(|| format!("skill `{dir_name}`: reading {}", skill_md.display()))?;
+        let skill = giggle_harness::skill::parse_skill_md(&text)
+            .map_err(|e| anyhow::anyhow!("skill `{dir_name}` ({}): {e}", skill_md.display()))?;
+        giggle_harness::skill::check_dir(&skill, &dir_name)
+            .map_err(|e| anyhow::anyhow!("{}: {e}", skill_md.display()))?;
+        if names.contains(&skill.name) {
+            bail!("duplicate skill name `{}`", skill.name);
+        }
+        names.push(skill.name);
+
+        let mut files = Vec::new();
+        collect_spec_files(&dir, &dir, &mut files)?;
+        files.sort();
+        code.push_str(&format!(
+            "    giggle_embed::EmbeddedSkill {{\n        dir: {dir_name:?},\n        files: &[\n"
+        ));
+        for (relative, absolute) in files {
+            code.push_str(&format!(
+                "            giggle_embed::EmbeddedFile {{ path: {relative:?}, bytes: include_bytes!({absolute:?}) }},\n"
+            ));
+        }
+        code.push_str("        ],\n    },\n");
+    }
+    Ok(code)
+}
+
+/// Every file under `dir` except gigglefactory's own, as (relative path with
+/// `/` separators, absolute path).
+fn collect_spec_files(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) -> Result<()> {
+    for entry in fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
+        let path = entry?.path();
+        let relative = path.strip_prefix(root).expect("under root");
+        if dir == root
+            && relative
+                .to_str()
+                .is_some_and(|r| NOT_SPEC_FILES.contains(&r))
+        {
+            continue;
+        }
+        if path.is_dir() {
+            collect_spec_files(root, &path, out)?;
+        } else {
+            let relative = relative
+                .to_str()
+                .with_context(|| format!("non-UTF-8 path {}", path.display()))?
+                .replace('\\', "/");
+            let absolute = path
+                .to_str()
+                .with_context(|| format!("non-UTF-8 path {}", path.display()))?
+                .to_string();
+            out.push((relative, absolute));
+        }
+    }
+    Ok(())
 }
 
 /// The agent name becomes the crate and binary name, so keep it to a safe subset.

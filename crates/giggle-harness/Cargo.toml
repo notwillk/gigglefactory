@@ -1,0 +1,17 @@
+[package]
+name = "giggle-harness"
+version = "0.1.0"
+description = "Harness: static skills (catalog and the `skill` tool) and system prompt assembly"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+giggle-core = { path = "../giggle-core" }
+giggle-embed = { path = "../giggle-embed" }
+giggle-inference = { path = "../giggle-inference" }
+serde_json = "1.0.154"
+yaml-rust2 = { version = "0.13.2", default-features = false }
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
