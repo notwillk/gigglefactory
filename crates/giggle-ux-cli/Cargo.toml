@@ -1,0 +1,17 @@
+[package]
+name = "giggle-ux-cli"
+version = "0.1.0"
+description = "UX adapter: a command-line interface (one-shot `run` and interactive `chat`) for a giggleagent"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+futures-util = "0.3.34"
+giggle-core = { path = "../giggle-core" }
+giggle-harness = { path = "../giggle-harness" }
+giggle-inference = { path = "../giggle-inference" }
+serde_json = "1.0.154"
+tokio = { version = "1.54.1", features = ["io-std", "io-util"] }
+

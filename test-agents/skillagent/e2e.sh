@@ -130,6 +130,16 @@ status=$(post "$url_one_turn/v1/chat/completions" '{"messages":[{"role":"user","
 jq -e '.error.message | contains("stopped after 1 turns")' "$work/body" >/dev/null || fail "--max-turns 1: $(cat "$work/body")"
 pass "--max-turns 1 stops the tool loop with a 502 naming the limit"
 
+set +e
+INFERENCE_BASE_URL="$mock_url/v1" INFERENCE_API_KEY=key-a INFERENCE_MODEL=upstream-model \
+  "$agent" run "talk like a pirate" </dev/null >"$work/run.out" 2>"$work/run.log"
+code=$?
+set -e
+[ "$code" = 0 ] || fail "run: exit $code"
+jq -n -e --rawfile o "$work/run.out" --rawfile b "$work/skill-body.md" '$o == ("tool said: " + $b)' >/dev/null \
+  || fail "run: stdout $(cat "$work/run.out")"
+pass "with ux = [openai, cli], the same binary also answers through the CLI's run command"
+
 copy_project() {
   rm -rf "$work/project"
   cp -R "$here" "$work/project"

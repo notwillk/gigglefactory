@@ -67,7 +67,34 @@ struct AgentSection {
     skills: Option<Vec<PathBuf>>,
     /// Default turn cap; the giggleagent's `--max-turns` overrides it.
     max_turns: Option<u32>,
+    /// UX adapters to compile in, in order; the first one's default
+    /// command runs when no subcommand is given. Default: ["openai"].
+    ux: Option<Vec<String>>,
 }
+
+/// A UX adapter the compiler knows: manifest name, crate, generated enum
+/// variant, and the subcommands it contributes (which must not overlap).
+struct UxAdapter {
+    name: &'static str,
+    krate: &'static str,
+    variant: &'static str,
+    commands: &'static [&'static str],
+}
+
+const UX_ADAPTERS: &[UxAdapter] = &[
+    UxAdapter {
+        name: "openai",
+        krate: "giggle-ux-openai",
+        variant: "Openai",
+        commands: &["serve"],
+    },
+    UxAdapter {
+        name: "cli",
+        krate: "giggle-ux-cli",
+        variant: "Cli",
+        commands: &["run", "chat"],
+    },
+];
 
 /// The default for `max_turns` when the manifest leaves it out.
 const DEFAULT_MAX_TURNS: u32 = 16;
@@ -159,9 +186,10 @@ fn generate_proxy(agent: &AgentSection) -> Result<Generated> {
         || agent.client_system_prompt.is_some()
         || agent.skills.is_some()
         || agent.max_turns.is_some()
+        || agent.ux.is_some()
     {
         bail!(
-            "`instructions`, `client_system_prompt`, `skills` and `max_turns` only apply to runtime = \"agent\""
+            "`instructions`, `client_system_prompt`, `skills`, `max_turns` and `ux` only apply to runtime = \"agent\""
         );
     }
     let fill = |template: &str| template.replace("{{name}}", &agent.name).into_bytes();
@@ -203,13 +231,19 @@ fn generate_agent(project: &Path, agent: &AgentSection) -> Result<Generated> {
         bail!("`max_turns` must be at least 1");
     }
     let skills = skills_code(project, agent.skills.as_deref().unwrap_or_default())?;
+    let ux = ux_code(agent.ux.as_deref())?;
     let fill = |template: &str| {
         template
+            // First: the adapter dependency lines contain {{crates_dir}}.
+            .replace("{{ux_deps}}", &ux.deps)
             .replace("{{name}}", &agent.name)
             .replace("{{crates_dir}}", &crates_dir)
             .replace("{{client_system_prompt}}", "Append")
             .replace("{{max_turns}}", &max_turns.to_string())
             .replace("{{skills}}", &skills)
+            .replace("{{ux_commands}}", &ux.commands)
+            .replace("{{ux_dispatch}}", &ux.dispatch)
+            .replace("{{ux_default}}", &ux.default)
             .into_bytes()
     };
     Ok(Generated {
@@ -219,6 +253,87 @@ fn generate_agent(project: &Path, agent: &AgentSection) -> Result<Generated> {
             ("instructions.md", instructions),
         ],
     })
+}
+
+/// Generated code for the chosen UX adapters.
+struct UxCode {
+    /// Cargo dependency lines (containing `{{crates_dir}}`).
+    deps: String,
+    /// Variants of the generated `Command` enum.
+    commands: String,
+    /// Match arms dispatching each variant.
+    dispatch: String,
+    /// The command to run when none is given: the first adapter's default.
+    default: String,
+}
+
+/// Validate the manifest's `ux` list (non-empty, known, no duplicates, no
+/// overlapping subcommands) and generate the wiring for it.
+fn ux_code(ux: Option<&[String]>) -> Result<UxCode> {
+    let names: Vec<&str> = match ux {
+        None => vec!["openai"],
+        Some(list) => list.iter().map(String::as_str).collect(),
+    };
+    if names.is_empty() {
+        bail!(
+            "`ux` must list at least one adapter (known: {})",
+            known_ux()
+        );
+    }
+    let mut chosen: Vec<&UxAdapter> = Vec::new();
+    for name in &names {
+        let Some(adapter) = UX_ADAPTERS.iter().find(|a| a.name == *name) else {
+            bail!("unknown ux adapter `{name}` (known: {})", known_ux());
+        };
+        if chosen.iter().any(|a| a.name == adapter.name) {
+            bail!("ux adapter `{name}` is listed twice");
+        }
+        for command in adapter.commands {
+            if let Some(other) = chosen.iter().find(|a| a.commands.contains(command)) {
+                bail!(
+                    "ux adapters `{}` and `{}` both provide the `{command}` subcommand",
+                    other.name,
+                    adapter.name
+                );
+            }
+        }
+        chosen.push(adapter);
+    }
+    let module = |a: &UxAdapter| a.krate.replace('-', "_");
+    let mut code = UxCode {
+        deps: String::new(),
+        commands: String::new(),
+        dispatch: String::new(),
+        default: format!(
+            "Command::{}({}::default_command())",
+            chosen[0].variant,
+            module(chosen[0])
+        ),
+    };
+    for adapter in &chosen {
+        let module = module(adapter);
+        code.deps.push_str(&format!(
+            "{} = {{ path = \"{{{{crates_dir}}}}/{}\" }}\n",
+            adapter.krate, adapter.krate
+        ));
+        code.commands.push_str(&format!(
+            "    #[command(flatten)]\n    {}({module}::Commands),\n",
+            adapter.variant
+        ));
+        code.dispatch.push_str(&format!(
+            "        Command::{}(command) => {module}::dispatch(command, agent).await,\n",
+            adapter.variant
+        ));
+    }
+    Ok(code)
+}
+
+fn known_ux() -> String {
+    UX_ADAPTERS
+        .iter()
+        .map(|a| format!("\"{}\"", a.name))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Validate each static skill and generate the `EmbeddedSkill` entries that
