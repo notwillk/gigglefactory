@@ -1,0 +1,111 @@
+# Compiler
+
+> Status: draft. Names marked *provisional* may change.
+
+The `gigglefactory` CLI is the compiler. Its input is an
+[agent project](glossary.md#agent-project) and its output is a
+[giggleagent](glossary.md#giggleagent).
+
+## Input: the agent project
+
+```text
+my-agent/
+├── giggleagent.toml   # manifest (provisional name)
+├── instructions.md    # the agent's own instructions to the model
+└── skills/            # skills that belong to this project
+    └── summarize-pr/
+```
+
+The manifest describes the agent:
+
+| Part | What it says |
+|---|---|
+| Agent | The agent's name (which becomes the binary's name and the name in `/v1/models`), and its instructions file. |
+| Skills | Which skills to include: core skills by name, and project skills or other skills by path. For each, optionally which giggle skill to use, or the spec skill instead. |
+| Model | The default provider and model, and default limits. Endpoints and keys are not included; they are run-time settings. |
+| Plugins | Which plugins to include, in order. |
+| UX adapters | Which adapters to include. The OpenAI-compatible server is included unless the manifest says otherwise. |
+
+## Commands (provisional)
+
+| Command | Does |
+|---|---|
+| `gigglefactory new` | Creates an agent project. |
+| `gigglefactory check` | Resolves and validates the project without building it. |
+| `gigglefactory build` | Builds the giggleagent. |
+| `gigglefactory run` | Builds the giggleagent and starts it locally. |
+
+## Key flows
+
+```mermaid
+flowchart TD
+    read["Read the manifest"] --> resolve["Resolve skills<br/>(core skills, project skills, other paths)"]
+    resolve --> validate["Validate"]
+    validate --> choose["Choose one giggle skill per skill<br/>(the manifest's choice, else the sidecar default, else the spec skill)"]
+    choose --> generate["Generate a Cargo project"]
+    generate --> cargo["cargo build"]
+    cargo --> out["giggleagent binary"]
+```
+
+### Validation
+
+`check` and `build` stop with a clear error when:
+
+- a skill can't be found;
+- a `SKILL.md` breaks the Agent Skills standard (for example, a missing
+  `description`, or a `name` that doesn't match its directory);
+- a sidecar manifest is malformed, or names a giggle skill that doesn't exist;
+- the manifest asks for a giggle skill the skill doesn't have;
+- two skills have the same name.
+
+They warn when a chosen giggle skill was written against a different
+[spec hash](glossary.md#spec-hash) than the skill's current one (see
+[skills.md](skills.md#several-giggle-skills-per-skill)).
+
+### The generated Cargo project
+
+The compiler writes a Cargo project into a build directory, not into the
+agent project's source. That project:
+
+- depends on the layer crates (see the [overview](overview.md#component-map-provisional))
+  at the same version as the compiler;
+- depends on each chosen giggle skill's crate;
+- uses the [embed library](skills.md#embed-library) to embed the spec files of
+  every skill that runs as a spec skill;
+- contains generated startup code that registers the skills, plugins and UX
+  adapters with the harness and bakes in the agent's instructions and default
+  model.
+
+Then the compiler runs `cargo build` on it and copies the binary out. The
+generated project is never edited by hand.
+
+### Reproducible builds
+
+The same agent project, compiler version and lock file should give the same
+giggleagent. That needs a lock file that pins the generated project's
+dependencies; where it lives is an open question below.
+
+## Run-time configuration
+
+A giggleagent reads its deployment settings when it starts, from environment
+variables or a config file: provider API keys and endpoints, the server's
+address and port, log level, limits, and plugin settings. Anything secret is
+read at run time only and is never compiled in.
+
+## Build requirements
+
+Building a giggleagent needs a Rust toolchain on the build machine. Running
+one does not. The devcontainer doesn't install Rust yet; adding it is a
+Rulesy rule (see [.devcontainer/AGENTS.md](../../.devcontainer/AGENTS.md)).
+
+## Open questions
+
+- Where does the lock file for the generated project live, and is it
+  committed with the agent project?
+- How do core skills reach the compiler: bundled inside the CLI, or fetched
+  as crates at the compiler's version?
+- Should the compiler support cross-compiling (for example, building a Linux
+  giggleagent on macOS), and building container images?
+- Should agent projects be able to pull skills from a Git URL or a registry,
+  not only from local paths?
+- Does `run` rebuild on every change, or watch the project?
