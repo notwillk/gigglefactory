@@ -4,6 +4,7 @@
 projects:
   root: "."
   mock-inference: "mock-services/mock-inference"
+  promptagent: "test-agents/promptagent"
   proxyagent: "test-agents/proxyagent"
 
 vcs:

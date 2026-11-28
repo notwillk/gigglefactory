@@ -23,7 +23,7 @@ What a plugin can wrap:
 - **Lifecycle hooks:** session start and end, turn start and end, before and
   after compaction, errors.
 - **Model calls:** inspect or change a request before it reaches the
-  [LLM client](llm-client.md), and the response on the way back.
+  [inference client](inference-client.md), and the response on the way back.
 - **Tool calls:** inspect, change, block or replace a tool call, and its
   result.
 - **The logging and tracing pipeline:** add a destination for the harness's

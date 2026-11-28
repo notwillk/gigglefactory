@@ -46,3 +46,10 @@ preconditions:
       sudo -n apt-get update
       sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends make
     timeout: 10m
+
+  - name: jq is installed
+    check: command -v jq >/dev/null
+    fix: |
+      sudo -n apt-get update
+      sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends jq
+    timeout: 10m

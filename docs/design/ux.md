@@ -25,7 +25,7 @@ unless the agent project says otherwise, is an **OpenAI-compatible server**.
 ## Not responsible for
 
 - Running the agent. Adapters never call the [agent core](agent-core.md) or
-  the [LLM client](llm-client.md) directly; everything goes through the
+  the [inference client](inference-client.md) directly; everything goes through the
   [harness](harness.md).
 - Storing sessions. Adapters ask the harness for sessions by id.
 - Deciding what is logged. Adapters add protocol details to the harness's
@@ -47,9 +47,15 @@ Responses API comes later.
 - **Endpoints:** `POST /v1/chat/completions`, with and without streaming
   (`stream: true` sends server-sent events in `chat.completion.chunk` form,
   ending with `data: [DONE]`), and `GET /v1/models`.
-- **Model name:** `/v1/models` lists the giggleagent under its name. The
-  request's `model` field selects that agent. How the agent's *underlying*
-  model is chosen is a separate question (see open questions).
+- **Model name:** `/v1/models` lists the giggleagent under its name, and the
+  request's `model` field only names that agent. *Decided:* the agent's
+  underlying model comes from the `INFERENCE_MODEL` environment variable at
+  run time, alongside `INFERENCE_BASE_URL` and `INFERENCE_API_KEY`.
+- **System messages:** the agent's instructions are the system prompt. A
+  client's own `system` or `developer` messages are combined with them as the
+  manifest's `client_system_prompt` says: `append` (the default: the
+  instructions, a blank line, then the client's text), `replace` or `ignore`.
+  Only `append` is implemented so far.
 - **Sessions:** Chat Completions has no state; the client sends the whole
   conversation every time. By default each request becomes a short-lived
   harness session, built from the messages in the request, and is discarded
@@ -101,8 +107,6 @@ sequenceDiagram
   reject the request?
 - How should a client keep one session across requests: a header, the `user`
   field, or only through the Responses API?
-- Does the request's `model` field only name the agent, or can it also choose
-  the underlying model or a model profile?
 - Should reasoning be sent to the client (several clients accept a
   non-standard `reasoning_content` field), and should progress of the agent's
   own tools be streamed?

@@ -34,7 +34,7 @@ it.
 - **Skills.** It holds the catalog of skills compiled into the giggleagent and
   handles activation (see the flow below and [skills.md](skills.md)).
 - **Compaction.** When a session's context gets close to the model's context
-  window (known from the [LLM client's](llm-client.md) capabilities), it
+  window (known from the [inference client's](inference-client.md) capabilities), it
   [compacts](glossary.md#compaction) the context before the next run. The
   default strategy summarizes older turns with the model and keeps recent
   turns, the instructions of active skills, and unresolved tool calls word for

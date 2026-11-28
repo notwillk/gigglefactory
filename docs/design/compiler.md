@@ -20,9 +20,9 @@ The manifest describes the agent:
 
 | Part | What it says |
 |---|---|
-| Agent | The agent's name (which becomes the binary's name and the name in `/v1/models`), and its instructions file. |
+| Agent | The agent's name (which becomes the binary's name and the name in `/v1/models`), its instructions file, and `client_system_prompt` (`append`, `replace` or `ignore`: how a client's own system messages combine with the instructions). |
 | Skills | Which skills to include: core skills by name, and project skills or other skills by path. For each, optionally which giggle skill to use, or the spec skill instead. |
-| Model | The default provider and model, and default limits. Endpoints and keys are not included; they are run-time settings. |
+| Model | Default limits. Endpoints, keys and the model id are not included; they are run-time settings (`INFERENCE_BASE_URL`, `INFERENCE_API_KEY`, `INFERENCE_MODEL`). |
 | Plugins | Which plugins to include, in order. |
 | UX adapters | Which adapters to include. The OpenAI-compatible server is included unless the manifest says otherwise. |
 

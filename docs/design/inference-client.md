@@ -1,12 +1,13 @@
-# Layer 1: LLM client
+# Layer 1: Inference client
 
 > Status: draft. See the [overview](overview.md) for how the layers fit together.
 
 ## Purpose
 
-The LLM client puts one normalized interface in front of external LLM and
-reasoning endpoints. The [agent core](agent-core.md) asks it for "the model's
-next response to this conversation" and never needs to know which
+The inference client puts one normalized interface in front of external model
+inference endpoints: LLMs and reasoning models today, other model types
+later. The [agent core](agent-core.md) asks it for "the model's next response
+to this conversation" and never needs to know which
 [provider](glossary.md#provider) answers, or what that provider's wire
 protocol looks like.
 
@@ -75,7 +76,7 @@ protocol looks like.
 ```mermaid
 sequenceDiagram
     participant Core as Agent core
-    participant Client as LLM client
+    participant Client as Inference client
     participant Adapter as Provider adapter
     participant API as Provider API
 

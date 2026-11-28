@@ -6,9 +6,11 @@ host's tools.
 
 - **Designing or building any part of gigglefactory** (compiler, layers,
   skills, plugins): read [docs/design/overview.md](docs/design/overview.md)
-  first, and use the names defined in
+  first, then [docs/status.md](docs/status.md) for what is built, stubbed or
+  deferred and what comes next. Use the names defined in
   [docs/design/glossary.md](docs/design/glossary.md), such as *giggle skill*
-  and *giggleagent*.
+  and *giggleagent*. When your change builds, stubs or defers part of the
+  design, update `docs/status.md` in the same commit.
 - **Adding, upgrading or removing a tool in the dev environment:** read
   [.devcontainer/AGENTS.md](.devcontainer/AGENTS.md) first. Tools are
   installed by Rulesy rules, not by the image or by extra Dev Container
