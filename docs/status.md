@@ -246,4 +246,4 @@ None of [plugins.md](design/plugins.md) is built yet.
 | #4 | Rust checks run from a single root moon project |
 | #6, #7 | CI: `review` runs on pull requests, `pre-merge` on `main` |
 | #8 | promptagent, `giggle-inference` (named `giggle-llm` at first), `giggle-core` and `giggle-ux-openai` |
-| this PR | skillagent: the tool loop, the `skill` tool, static skills, `giggle-harness` and `giggle-embed` |
+| #9 | skillagent: the tool loop, the `skill` tool, static skills, `giggle-harness` and `giggle-embed` |
