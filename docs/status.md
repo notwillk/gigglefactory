@@ -286,4 +286,4 @@ None of [plugins.md](design/plugins.md) is built yet.
 | #6, #7 | CI: `review` runs on pull requests, `pre-merge` on `main` |
 | #8 | promptagent, `giggle-inference` (named `giggle-llm` at first), `giggle-core` and `giggle-ux-openai` |
 | #9 | skillagent: the tool loop, the `skill` tool, static skills, `giggle-harness` and `giggle-embed` |
-| this PR | cliagent: `giggle-ux-cli` (`run`, `chat`), several UX adapters per giggleagent (`ux`), `AgentDefinition` moved to the harness |
+| #10 | cliagent: `giggle-ux-cli` (`run`, `chat`), several UX adapters per giggleagent (`ux`), `AgentDefinition` moved to the harness |
