@@ -1,2 +1,2 @@
-# whiffletree
+# gigglefactory
 Playground for making agents
