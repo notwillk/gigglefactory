@@ -1,0 +1,9 @@
+# moon workspace: every directory below is one moon project with its own moon.yml.
+projects:
+  - "crates/*"
+  - "mock-services/*"
+  - "test-agents/*"
+
+vcs:
+  defaultBranch: "main"
+  provider: "github"

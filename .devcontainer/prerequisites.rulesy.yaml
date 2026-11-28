@@ -32,3 +32,10 @@ preconditions:
       sudo -n apt-get update
       sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xz-utils
     timeout: 10m
+
+  - name: A C linker is installed
+    check: command -v cc >/dev/null
+    fix: |
+      sudo -n apt-get update
+      sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential
+    timeout: 10m

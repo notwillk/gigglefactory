@@ -1,0 +1,14 @@
+[package]
+name = "mock-inference"
+version = "0.1.0"
+description = "Deterministic fake OpenAI-spec inference server for hermetic tests"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = "0.8.9"
+clap = { version = "4.6.10", features = ["derive"] }
+futures-util = "0.3.34"
+serde_json = "1.0.154"
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "net"] }

@@ -1,0 +1,13 @@
+/target
+
+# moon
+.moon/cache
+.moon/docker
+
+# gigglefactory build output inside agent projects
+test-agents/*/.giggle/
+test-agents/*/bin/
+
+# Claude Code: per-session worktrees and personal local settings
+.claude/worktrees/
+.claude/settings.local.json

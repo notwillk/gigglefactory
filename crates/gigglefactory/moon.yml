@@ -1,0 +1,9 @@
+tasks:
+  build:
+    command: "cargo build -p gigglefactory"
+    options:
+      cache: false
+  lint:
+    command: "cargo clippy -p gigglefactory -- -D warnings"
+    options:
+      cache: false

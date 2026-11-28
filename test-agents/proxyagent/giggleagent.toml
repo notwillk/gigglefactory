@@ -1,0 +1,3 @@
+# Agent project manifest for gigglefactory (spike format).
+[agent]
+name = "proxyagent"
