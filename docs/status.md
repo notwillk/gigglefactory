@@ -174,4 +174,4 @@ the instructions file in the agent template.
 | #3, #5 | `make check <level>` and `make devcontainer check\|fix` |
 | #4 | Rust checks run from a single root moon project |
 | #6, #7 | CI: `review` runs on pull requests, `pre-merge` on `main` |
-| this PR | promptagent, `giggle-llm`, `giggle-core` and `giggle-ux-openai` |
+| #8 | promptagent, `giggle-llm`, `giggle-core` and `giggle-ux-openai` |
