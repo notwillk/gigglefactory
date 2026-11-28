@@ -8,6 +8,9 @@ created, and again each time it starts, it runs:
 /usr/local/bin/rulesy --config=.devcontainer/rulesy.yaml check --fix --non-interactive
 ```
 
+From the repo root, `make devcontainer fix` runs that same command, and
+`make devcontainer check` runs it without `--fix`, which only reports.
+
 `rulesy.yaml` is the entry point. It only includes one `<area>.rulesy.yaml`
 file for each area.
 
@@ -50,10 +53,10 @@ documented in the
 Run these in a container (`devcontainer up --workspace-folder .`, then
 `devcontainer exec --workspace-folder . bash -c '…'`):
 
-- With the tool removed, `rulesy … check --fix --non-interactive` shows the
-  rule's ⚠️, then a ✅ for the fix, and exits 0.
-- A second run with `rulesy … check --non-interactive` shows ✅ for every
-  rule except expected `warn` rules, and runs no fix.
+- With the tool removed, `make devcontainer fix` shows the rule's ⚠️, then a
+  ✅ for the fix, and exits 0.
+- A second run with `make devcontainer check` shows ✅ for every rule except
+  expected `warn` rules, and runs no fix.
 
 If `devcontainer.json` or its features change, commit the regenerated
 `devcontainer-lock.json` along with your other changes.
