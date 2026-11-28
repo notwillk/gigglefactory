@@ -1,0 +1,9 @@
+/target
+
+# moon
+.moon/cache
+.moon/docker
+
+# gigglefactory build output inside agent projects
+test-agents/*/.giggle/
+test-agents/*/bin/

@@ -1,0 +1,13 @@
+tasks:
+  build:
+    command: "cargo build -p mock-inference"
+    options:
+      cache: false
+  lint:
+    command: "cargo clippy -p mock-inference -- -D warnings"
+    options:
+      cache: false
+  # Run locally: moon run mock-inference:serve
+  serve:
+    command: "cargo run -p mock-inference -- --keys test-key"
+    preset: "server"
