@@ -291,4 +291,4 @@ None of [plugins.md](design/plugins.md) is built yet.
 | #8 | promptagent, `giggle-inference` (named `giggle-llm` at first), `giggle-core` and `giggle-ux-openai` |
 | #9 | skillagent: the tool loop, the `skill` tool, static skills, `giggle-harness` and `giggle-embed` |
 | #10 | cliagent: `giggle-ux-cli` (first with `run` and `chat` subcommands), several UX adapters per giggleagent (`ux`), `AgentDefinition` moved to the harness |
-| this PR | The CLI adapter becomes `agent -m "message"` (send, wait, print), with no `run` or `chat` |
+| #11 | The CLI adapter becomes `agent -m "message"` (send, wait, print), with no `run` or `chat` |
