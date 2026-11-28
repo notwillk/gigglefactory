@@ -1,0 +1,9 @@
+{
+  "features": {
+    "ghcr.io/notwillk/rulesy/rulesy:1": {
+      "version": "1.0.1",
+      "resolved": "ghcr.io/notwillk/rulesy/rulesy@sha256:14a84839b18b42a412e04cb7b0980889a83369381168b6f7de2d827bcf43dda9",
+      "integrity": "sha256:14a84839b18b42a412e04cb7b0980889a83369381168b6f7de2d827bcf43dda9"
+    }
+  }
+}

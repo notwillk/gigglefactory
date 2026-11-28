@@ -1,0 +1,55 @@
+# GitHub CLI and Git identity.
+rules:
+  - name: GitHub CLI is installed
+    check: command -v gh >/dev/null
+    fix: |
+      set -euo pipefail
+      tmp=$(mktemp -d)
+      trap 'rm -rf -- "$tmp"' EXIT
+
+      # Official GitHub CLI apt repository, with its keyring pinned by checksum.
+      keyring="$tmp/githubcli-archive-keyring.gpg"
+      curl --proto '=https' --tlsv1.2 --fail --show-error --location --output "$keyring" \
+        https://cli.github.com/packages/githubcli-archive-keyring.gpg
+      echo "6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b  $keyring" |
+        sha256sum --check --quiet
+
+      sudo -n install -d -m 0755 /etc/apt/keyrings /etc/apt/sources.list.d
+      sudo -n install -m 0644 "$keyring" /etc/apt/keyrings/githubcli-archive-keyring.gpg
+      echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" |
+        sudo -n tee /etc/apt/sources.list.d/github-cli.list >/dev/null
+      sudo -n apt-get update
+      sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gh
+    timeout: 10m
+
+  - name: GitHub CLI is authenticated
+    severity: warn
+    check: gh auth status --active --hostname github.com >/dev/null 2>&1
+    hint: Run `gh auth login --hostname github.com` to authenticate.
+
+  # Git identity: an existing value (e.g. copied from the host's .gitconfig) is
+  # kept. A missing one is filled from the logged-in gh account, using the
+  # GitHub noreply address for the email.
+  - name: Git user name is set
+    severity: warn
+    check: test -n "$(git config --get user.name)"
+    fix: |
+      set -euo pipefail
+      if ! gh auth status --active --hostname github.com >/dev/null 2>&1; then
+        echo "gh is not logged in; cannot fill git user.name from GitHub" >&2
+        exit 1
+      fi
+      git config --global user.name "$(gh api user --jq 'if (.name // "") == "" then .login else .name end')"
+    hint: Run `gh auth login --hostname github.com` so it can be filled in from your GitHub account, or run `git config --global user.name "Your Name"`.
+
+  - name: Git user email is set
+    severity: warn
+    check: test -n "$(git config --get user.email)"
+    fix: |
+      set -euo pipefail
+      if ! gh auth status --active --hostname github.com >/dev/null 2>&1; then
+        echo "gh is not logged in; cannot fill git user.email from GitHub" >&2
+        exit 1
+      fi
+      git config --global user.email "$(gh api user --jq '(.id | tostring) + "+" + .login + "@users.noreply.github.com"')"
+    hint: Run `gh auth login --hostname github.com` so it can be filled in from your GitHub account, or run `git config --global user.email "you@example.com"`.

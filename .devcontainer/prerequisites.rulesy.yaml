@@ -1,0 +1,34 @@
+# Commands the other Rulesy files rely on. Missing packages come from apt,
+# which needs passwordless sudo (the base image's vscode user has it).
+preconditions:
+  - name: Passwordless sudo is available
+    check: command -v sudo >/dev/null && sudo -n true
+    hint: Non-interactive provisioning needs passwordless sudo for the container user.
+
+  - name: curl is installed
+    check: command -v curl >/dev/null
+    fix: |
+      sudo -n apt-get update
+      sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl ca-certificates
+    timeout: 10m
+
+  - name: tar is installed
+    check: command -v tar >/dev/null
+    fix: |
+      sudo -n apt-get update
+      sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tar
+    timeout: 10m
+
+  - name: sha256sum is installed
+    check: command -v sha256sum >/dev/null
+    fix: |
+      sudo -n apt-get update
+      sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends coreutils
+    timeout: 10m
+
+  - name: xz is installed
+    check: command -v xz >/dev/null
+    fix: |
+      sudo -n apt-get update
+      sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xz-utils
+    timeout: 10m

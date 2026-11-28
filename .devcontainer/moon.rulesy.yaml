@@ -1,0 +1,38 @@
+# moonrepo CLI (moon and moonx), pinned by version and release checksum.
+# To upgrade, change MOON_VERSION in both the check and the fix, and update the
+# SHA-256 values from https://github.com/moonrepo/moon/releases.
+rules:
+  - name: Moon is pinned to the workspace version
+    check: |
+      MOON_VERSION=2.4.5
+      [ "$(moon --version 2>/dev/null)" = "moon $MOON_VERSION" ] &&
+        [ "$(moonx --version 2>/dev/null)" = "moon-exec $MOON_VERSION" ]
+    fix: |
+      set -euo pipefail
+      MOON_VERSION=2.4.5
+      case "$(uname -m)" in
+        x86_64)
+          target=x86_64-unknown-linux-musl
+          sha256=627f99ec29e7f52829daef9c48dfb70840313e01980d297d09e58fd9dbe1a6e9
+          ;;
+        aarch64|arm64)
+          target=aarch64-unknown-linux-musl
+          sha256=41cca0fcca0a63de1f7c4d94d275f55c2b26ef559bf19cf7d5bbf29c2ae5df53
+          ;;
+        *)
+          echo "Unsupported architecture for moon: $(uname -m)" >&2
+          exit 1
+          ;;
+      esac
+
+      tmp=$(mktemp -d)
+      trap 'rm -rf -- "$tmp"' EXIT
+      archive="$tmp/moon_cli-$target.tar.xz"
+      curl --proto '=https' --tlsv1.2 --fail --show-error --location --output "$archive" \
+        "https://github.com/moonrepo/moon/releases/download/v$MOON_VERSION/moon_cli-$target.tar.xz"
+      echo "$sha256  $archive" | sha256sum --check --quiet
+
+      tar --extract --xz --file "$archive" --directory "$tmp"
+      sudo -n install -m 0755 -- "$tmp/moon_cli-$target/moon" /usr/local/bin/moon
+      sudo -n install -m 0755 -- "$tmp/moon_cli-$target/moonx" /usr/local/bin/moonx
+    timeout: 10m

@@ -1,0 +1,4 @@
+rules:
+  - remote: prerequisites.rulesy.yaml
+  - remote: moon.rulesy.yaml
+  - remote: github.rulesy.yaml

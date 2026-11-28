@@ -1,0 +1,22 @@
+{
+	"name": "gigglefactory",
+	"image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+	"features": {
+		"ghcr.io/notwillk/rulesy/rulesy:1": {
+			"version": "0.8.3"
+		}
+	},
+	"containerEnv": {
+		"DEVCONTAINER": "true"
+	},
+	"customizations": {
+		"vscode": {
+			"extensions": [
+				"moonrepo.moon-console"
+			]
+		}
+	},
+	"postCreateCommand": "/usr/local/bin/rulesy --config=.devcontainer/rulesy.yaml check --fix --non-interactive",
+	"postStartCommand": "/usr/local/bin/rulesy --config=.devcontainer/rulesy.yaml check --fix --non-interactive",
+	"remoteUser": "vscode"
+}
