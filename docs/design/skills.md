@@ -60,6 +60,23 @@ The extras live in a sidecar instead of in `SKILL.md`'s `metadata` field for
 two reasons. Adding a giggle skill must never change the spec it implements.
 And `metadata` only holds flat strings.
 
+## Static and dynamic skills
+
+- **[Static skills](glossary.md#static-skill)** are compiled into the
+  giggleagent. The manifest lists them (`skills = ["skills/pirate-voice"]`),
+  and the compiler validates each `SKILL.md` and embeds its spec files
+  unmodified.
+- **[Dynamic skills](glossary.md#dynamic-skill)** are read from files at run
+  time. They are deferred to their own spike, after all four layers are
+  complete.
+
+*Decided:* the model activates either kind through one **`skill` tool**,
+whose `name` argument is restricted to the catalog's skill names. The
+catalog (each skill's name and description) goes in the system prompt as an
+`<available_skills>` block. For a spec skill, the tool's result is the
+`SKILL.md` body without its frontmatter. A giggle skill will instead run its
+code when the tool is called.
+
 ## Spec skills and giggle skills
 
 The spec skill is the source of truth. A giggle skill is a codified

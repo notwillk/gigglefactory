@@ -20,14 +20,25 @@ pub struct Model {
     pub max_tokens: Option<u32>,
 }
 
-/// What the model is asked to continue. pi-ai: `Context`. `tools` comes with
-/// the first tool-using agent.
+/// What the model is asked to continue. pi-ai: `Context`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Context {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_prompt: Option<String>,
     pub messages: Vec<Message>,
+    /// Tools the model may call.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<Tool>,
+}
+
+/// A tool the model may call. pi-ai: `Tool`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Tool {
+    pub name: String,
+    pub description: String,
+    /// JSON Schema for the arguments.
+    pub parameters: Value,
 }
 
 /// pi-ai: `Message = UserMessage | AssistantMessage | ToolResultMessage`.
@@ -109,7 +120,7 @@ pub struct ToolResultMessage {
 }
 
 /// pi-ai content blocks: `TextContent | ThinkingContent | ImageContent | ToolCall`.
-/// Only `Text` is produced today; the others fix the shapes.
+/// `Text` and `ToolCall` are produced today; the others fix the shapes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "type",
@@ -133,10 +144,15 @@ pub enum Content {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ToolCall {
     pub id: String,
     pub name: String,
     pub arguments: Map<String, Value>,
+    /// Set when the streamed arguments were not valid JSON (pi-ai:
+    /// `argumentsError`); `arguments` is then empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arguments_error: Option<String>,
 }
 
 /// pi-ai: `Usage`, without cost tracking.
@@ -196,6 +212,7 @@ mod tests {
             id: "c1".into(),
             name: "now".into(),
             arguments: Map::new(),
+            arguments_error: None,
         });
         assert_eq!(
             serde_json::to_value(&call).unwrap(),

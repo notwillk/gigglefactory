@@ -1,0 +1,9 @@
+[package]
+name = "giggle-embed"
+version = "0.1.0"
+description = "Embed library: a skill directory's raw files, compiled into the binary unmodified"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]

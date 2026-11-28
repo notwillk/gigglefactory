@@ -1,11 +1,14 @@
 //! The OpenAI Chat Completions wire protocol (pi-ai's `openai-completions`),
-//! for OpenAI itself and any OpenAI-compatible server. Text only so far.
+//! for OpenAI itself and any OpenAI-compatible server. Text and tool calls;
+//! thinking and images are not handled yet.
 
 use crate::event::{AssistantMessageEvent, DoneReason, ErrorReason, channel_stream};
-use crate::types::{AssistantMessage, Content, Context, Message, Model, StopReason, StreamOptions};
+use crate::types::{
+    AssistantMessage, Content, Context, Message, Model, StopReason, StreamOptions, ToolCall,
+};
 use crate::{AssistantMessageEventStream, InferenceApi};
 use futures_util::StreamExt;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::sync::mpsc::Sender;
 
 /// The `api` identifier, matching pi-ai.
@@ -71,7 +74,7 @@ pub fn request_body(model: &Model, context: &Context, options: &StreamOptions) -
                     StopReason::Error | StopReason::Aborted
                 );
                 if !(failed && assistant.content.is_empty()) {
-                    messages.push(json!({ "role": "assistant", "content": assistant.text() }));
+                    messages.push(assistant_message(assistant));
                 }
             }
             Message::ToolResult(result) => messages.push(json!({
@@ -87,6 +90,23 @@ pub fn request_body(model: &Model, context: &Context, options: &StreamOptions) -
         "stream": true,
         "stream_options": { "include_usage": true },
     });
+    if !context.tools.is_empty() {
+        let tools: Vec<Value> = context
+            .tools
+            .iter()
+            .map(|tool| {
+                json!({
+                    "type": "function",
+                    "function": {
+                        "name": tool.name,
+                        "description": tool.description,
+                        "parameters": tool.parameters,
+                    }
+                })
+            })
+            .collect();
+        body["tools"] = json!(tools);
+    }
     if let Some(max_tokens) = options.max_tokens.or(model.max_tokens) {
         body["max_tokens"] = json!(max_tokens);
     }
@@ -94,6 +114,34 @@ pub fn request_body(model: &Model, context: &Context, options: &StreamOptions) -
         body["temperature"] = json!(temperature);
     }
     body
+}
+
+/// An assistant message: its text, plus `tool_calls` for any tool-call blocks.
+fn assistant_message(assistant: &AssistantMessage) -> Value {
+    let tool_calls: Vec<Value> = assistant
+        .content
+        .iter()
+        .filter_map(|c| match c {
+            Content::ToolCall(call) => Some(json!({
+                "id": call.id,
+                "type": "function",
+                "function": {
+                    "name": call.name,
+                    "arguments": Value::Object(call.arguments.clone()).to_string(),
+                }
+            })),
+            _ => None,
+        })
+        .collect();
+    let text = assistant.text();
+    let mut message = json!({ "role": "assistant", "content": text });
+    if !tool_calls.is_empty() {
+        if text.is_empty() {
+            message["content"] = Value::Null;
+        }
+        message["tool_calls"] = json!(tool_calls);
+    }
+    message
 }
 
 /// Text blocks joined. Images are not sent yet.
@@ -196,7 +244,16 @@ async fn fail(tx: &Sender<AssistantMessageEvent>, mut message: AssistantMessage,
 #[derive(Default)]
 pub struct Decoder {
     text_index: Option<usize>,
+    /// Open tool calls, in the order they appeared.
+    tool_calls: Vec<OpenToolCall>,
     finish_reason: Option<String>,
+}
+
+struct OpenToolCall {
+    /// The `index` OpenAI uses to address this call across chunks.
+    openai_index: u64,
+    content_index: usize,
+    arguments: String,
 }
 
 impl Decoder {
@@ -244,6 +301,61 @@ impl Decoder {
                 partial: message.clone(),
             });
         }
+        for (position, delta) in choice["delta"]["tool_calls"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let openai_index = delta["index"].as_u64().unwrap_or(position as u64);
+            let existing = self
+                .tool_calls
+                .iter()
+                .position(|c| c.openai_index == openai_index);
+            let slot = match existing {
+                Some(slot) => slot,
+                None => {
+                    message.content.push(Content::ToolCall(ToolCall {
+                        id: String::new(),
+                        name: String::new(),
+                        arguments: Map::new(),
+                        arguments_error: None,
+                    }));
+                    self.tool_calls.push(OpenToolCall {
+                        openai_index,
+                        content_index: message.content.len() - 1,
+                        arguments: String::new(),
+                    });
+                    self.tool_calls.len() - 1
+                }
+            };
+            let open = &mut self.tool_calls[slot];
+            if let Content::ToolCall(call) = &mut message.content[open.content_index] {
+                if let Some(id) = delta["id"].as_str().filter(|s| !s.is_empty()) {
+                    call.id = id.to_string();
+                }
+                if let Some(name) = delta["function"]["name"].as_str().filter(|s| !s.is_empty()) {
+                    call.name.push_str(name);
+                }
+            }
+            if existing.is_none() {
+                events.push(AssistantMessageEvent::ToolcallStart {
+                    content_index: open.content_index,
+                    partial: message.clone(),
+                });
+            }
+            if let Some(fragment) = delta["function"]["arguments"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+            {
+                open.arguments.push_str(fragment);
+                events.push(AssistantMessageEvent::ToolcallDelta {
+                    content_index: open.content_index,
+                    delta: fragment.to_string(),
+                    partial: message.clone(),
+                });
+            }
+        }
         if let Some(reason) = choice["finish_reason"].as_str() {
             self.finish_reason = Some(reason.to_string());
         }
@@ -269,6 +381,29 @@ impl Decoder {
             events.push(AssistantMessageEvent::TextEnd {
                 content_index: index,
                 content: text.clone(),
+                partial: message.clone(),
+            });
+        }
+        for open in &self.tool_calls {
+            let Content::ToolCall(call) = &mut message.content[open.content_index] else {
+                continue;
+            };
+            let raw = if open.arguments.trim().is_empty() {
+                "{}"
+            } else {
+                open.arguments.as_str()
+            };
+            match serde_json::from_str::<Value>(raw) {
+                Ok(Value::Object(arguments)) => call.arguments = arguments,
+                Ok(other) => {
+                    call.arguments_error = Some(format!("arguments are not an object: {other}"))
+                }
+                Err(err) => call.arguments_error = Some(format!("invalid JSON arguments: {err}")),
+            }
+            let tool_call = call.clone();
+            events.push(AssistantMessageEvent::ToolcallEnd {
+                content_index: open.content_index,
+                tool_call,
                 partial: message.clone(),
             });
         }
@@ -347,8 +482,10 @@ mod tests {
         let context = Context {
             system_prompt: Some("be brief".into()),
             messages: vec![Message::User(UserMessage::text("hi"))],
+            tools: vec![],
         };
         let body = request_body(&model(), &context, &StreamOptions::default());
+        assert!(body.get("tools").is_none());
         assert_eq!(
             body["messages"],
             json!([
@@ -408,5 +545,122 @@ mod tests {
             .apply(&mut message, &json!({"error": {"message": "nope"}}))
             .unwrap_err();
         assert_eq!(err, "upstream error: nope");
+    }
+
+    #[test]
+    fn decoder_assembles_streamed_tool_calls() {
+        let mut message = AssistantMessage::empty(&model());
+        let mut decoder = Decoder::default();
+        let chunks = [
+            json!({"choices": [{"delta": {"role": "assistant", "content": null, "tool_calls": [
+                {"index": 0, "id": "call_1", "type": "function", "function": {"name": "skill", "arguments": ""}}
+            ]}}]}),
+            json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "{\"name\":"}}]}}]}),
+            json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "\"pirate\"}"}}]}}]}),
+            json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+        ];
+        let mut events = Vec::new();
+        for chunk in &chunks {
+            events.extend(decoder.apply(&mut message, chunk).unwrap());
+        }
+        events.extend(decoder.finish(message));
+        let deltas = events
+            .iter()
+            .filter(|e| matches!(e, AssistantMessageEvent::ToolcallDelta { .. }))
+            .count();
+        assert_eq!(deltas, 2);
+        assert!(matches!(
+            events[0],
+            AssistantMessageEvent::ToolcallStart {
+                content_index: 0,
+                ..
+            }
+        ));
+        let Some(AssistantMessageEvent::ToolcallEnd { tool_call, .. }) = events
+            .iter()
+            .find(|e| matches!(e, AssistantMessageEvent::ToolcallEnd { .. }))
+        else {
+            panic!("no toolcall_end");
+        };
+        assert_eq!(tool_call.id, "call_1");
+        assert_eq!(tool_call.name, "skill");
+        assert_eq!(tool_call.arguments["name"], "pirate");
+        let AssistantMessageEvent::Done { reason, message } = events.last().unwrap() else {
+            panic!("last event is not done");
+        };
+        assert_eq!(*reason, DoneReason::ToolUse);
+        assert_eq!(message.stop_reason, StopReason::ToolUse);
+    }
+
+    #[test]
+    fn decoder_flags_invalid_tool_arguments() {
+        let mut message = AssistantMessage::empty(&model());
+        let mut decoder = Decoder::default();
+        let chunk = json!({"choices": [{"delta": {"tool_calls": [
+            {"index": 0, "id": "c", "function": {"name": "skill", "arguments": "{not json"}}
+        ]}, "finish_reason": "tool_calls"}]});
+        decoder.apply(&mut message, &chunk).unwrap();
+        let events = decoder.finish(message);
+        let AssistantMessageEvent::Done { message, .. } = events.last().unwrap() else {
+            panic!("last event is not done");
+        };
+        let Content::ToolCall(call) = &message.content[0] else {
+            panic!("not a tool call");
+        };
+        assert!(call.arguments.is_empty());
+        assert!(call.arguments_error.is_some());
+    }
+
+    #[test]
+    fn request_body_carries_tools_calls_and_results() {
+        use crate::types::{Tool, ToolResultMessage};
+        let mut assistant = AssistantMessage::empty(&model());
+        let mut arguments = Map::new();
+        arguments.insert("name".into(), json!("pirate"));
+        assistant.content.push(Content::ToolCall(ToolCall {
+            id: "call_1".into(),
+            name: "skill".into(),
+            arguments,
+            arguments_error: None,
+        }));
+        let context = Context {
+            system_prompt: None,
+            messages: vec![
+                Message::User(UserMessage::text("hi")),
+                Message::Assistant(assistant),
+                Message::ToolResult(ToolResultMessage {
+                    tool_call_id: "call_1".into(),
+                    tool_name: "skill".into(),
+                    content: vec![Content::Text {
+                        text: "body".into(),
+                    }],
+                    is_error: false,
+                    timestamp: 0,
+                }),
+            ],
+            tools: vec![Tool {
+                name: "skill".into(),
+                description: "Load a skill".into(),
+                parameters: json!({"type": "object"}),
+            }],
+        };
+        let body = request_body(&model(), &context, &StreamOptions::default());
+        assert_eq!(
+            body["tools"],
+            json!([{"type": "function", "function": {
+                "name": "skill", "description": "Load a skill", "parameters": {"type": "object"}
+            }}])
+        );
+        assert_eq!(
+            body["messages"][1],
+            json!({"role": "assistant", "content": null, "tool_calls": [{
+                "id": "call_1", "type": "function",
+                "function": {"name": "skill", "arguments": "{\"name\":\"pirate\"}"}
+            }]})
+        );
+        assert_eq!(
+            body["messages"][2],
+            json!({"role": "tool", "tool_call_id": "call_1", "content": "body"})
+        );
     }
 }

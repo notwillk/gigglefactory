@@ -9,7 +9,10 @@ publish = false
 [workspace]
 
 [dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
 giggle-core = { path = "{{crates_dir}}/giggle-core" }
+giggle-embed = { path = "{{crates_dir}}/giggle-embed" }
+giggle-harness = { path = "{{crates_dir}}/giggle-harness" }
 giggle-inference = { path = "{{crates_dir}}/giggle-inference" }
 giggle-ux-openai = { path = "{{crates_dir}}/giggle-ux-openai" }
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "net"] }

@@ -30,7 +30,17 @@ The project as a whole, and the name of its compiler CLI.
 ### Skill
 A capability the agent can activate during a conversation. Every skill has a
 **spec skill**. It may also have one or more **giggle skills**. See
-[skills.md](skills.md).
+[skills.md](skills.md). A skill is either **static** or **dynamic**.
+
+### Static skill
+A skill compiled into the giggleagent: the compiler embeds its spec files
+(and any chosen giggle skill) at build time, so the binary needs nothing on
+disk to use it. The manifest lists static skills under `skills`.
+
+### Dynamic skill
+A skill the giggleagent reads from files at run time instead of carrying it
+in the binary. Not built yet: planned as its own spike once all four layers
+are complete.
 
 ### Spec skill
 A skill's markdown and scripts: a `SKILL.md` that conforms to the Agent Skills

@@ -6,6 +6,7 @@ projects:
   mock-inference: "mock-services/mock-inference"
   promptagent: "test-agents/promptagent"
   proxyagent: "test-agents/proxyagent"
+  skillagent: "test-agents/skillagent"
 
 vcs:
   defaultBranch: "main"
