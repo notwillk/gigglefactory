@@ -3,7 +3,18 @@ tasks:
     command: "cargo build -p gigglefactory"
     options:
       cache: false
+  format:
+    command: "cargo fmt --check -p gigglefactory"
+    options:
+      cache: false
   lint:
     command: "cargo clippy -p gigglefactory -- -D warnings"
     options:
       cache: false
+
+  # Check levels (inherited from .moon/tasks/all.yml); deps here are added to
+  # the inherited ones.
+  check-quick:
+    deps: ["~:format"]
+  check-pre-commit:
+    deps: ["~:lint", "~:build"]

@@ -14,3 +14,10 @@ tasks:
       - "mock-inference:build"
     options:
       cache: false
+
+  # Check levels (inherited from .moon/tasks/all.yml); deps here are added to
+  # the inherited ones.
+  check-pre-commit:
+    deps: ["~:build"]
+  check-review:
+    deps: ["~:e2e"]

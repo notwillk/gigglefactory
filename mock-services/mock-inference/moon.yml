@@ -3,6 +3,10 @@ tasks:
     command: "cargo build -p mock-inference"
     options:
       cache: false
+  format:
+    command: "cargo fmt --check -p mock-inference"
+    options:
+      cache: false
   lint:
     command: "cargo clippy -p mock-inference -- -D warnings"
     options:
@@ -11,3 +15,10 @@ tasks:
   serve:
     command: "cargo run -p mock-inference -- --keys test-key"
     preset: "server"
+
+  # Check levels (inherited from .moon/tasks/all.yml); deps here are added to
+  # the inherited ones.
+  check-quick:
+    deps: ["~:format"]
+  check-pre-commit:
+    deps: ["~:lint", "~:build"]
