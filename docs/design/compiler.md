@@ -24,7 +24,7 @@ The manifest describes the agent:
 | Skills | Which skills to include: core skills by name, and project skills or other skills by path. For each, optionally which giggle skill to use, or the spec skill instead. |
 | Model | Default limits. Endpoints, keys and the model id are not included; they are run-time settings (`INFERENCE_BASE_URL`, `INFERENCE_API_KEY`, `INFERENCE_MODEL`). |
 | Plugins | Which plugins to include, in order. |
-| UX adapters | Which adapters to include. The OpenAI-compatible server is included unless the manifest says otherwise. |
+| UX adapters | `ux = ["openai", "cli"]`: which adapters to include, in order. Each contributes subcommands (`serve`, `run`, `chat`), and the first one's default command runs when none is given. The default is `["openai"]`. |
 
 ## Commands (provisional)
 

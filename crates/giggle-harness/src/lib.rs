@@ -140,6 +140,44 @@ impl AgentTool for SkillTool {
     }
 }
 
+/// How a client's own system text (OpenAI `system`/`developer` messages,
+/// say) combines with the agent's system prompt. Only `Append` exists so
+/// far; the manifest also names `replace` and `ignore`, which the compiler
+/// rejects until they're built.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ClientSystemPrompt {
+    /// The agent's system prompt, a blank line, then the client's text.
+    Append,
+}
+
+/// Everything a UX adapter needs to run one giggleagent. Built by the
+/// generated `main` from the [`Harness`] and the runtime configuration.
+#[derive(Clone)]
+pub struct AgentDefinition {
+    /// The giggleagent's name (e.g. listed by `/v1/models`).
+    pub name: String,
+    /// The harness's system prompt (instructions plus skill catalog).
+    pub system_prompt: String,
+    pub client_system_prompt: ClientSystemPrompt,
+    pub config: giggle_core::AgentLoopConfig,
+}
+
+impl AgentDefinition {
+    /// The system prompt for one run, given any client-supplied system text.
+    /// With none, the harness's prompt is used unmodified.
+    pub fn system_prompt_for(&self, client_system: &[String]) -> String {
+        match self.client_system_prompt {
+            ClientSystemPrompt::Append if client_system.is_empty() => self.system_prompt.clone(),
+            ClientSystemPrompt::Append => format!(
+                "{}\n\n{}",
+                self.system_prompt.trim_end(),
+                client_system.join("\n\n")
+            ),
+        }
+    }
+}
+
 /// The harness for one giggleagent: its system prompt and tools.
 pub struct Harness {
     system_prompt: String,
@@ -239,6 +277,44 @@ mod tests {
         let mut args = Map::new();
         args.insert("name".into(), json!("nope"));
         assert!(tool.execute("c2".into(), args).await.is_error);
+    }
+
+    fn definition(system_prompt: &str) -> AgentDefinition {
+        AgentDefinition {
+            name: "a".into(),
+            system_prompt: system_prompt.into(),
+            client_system_prompt: ClientSystemPrompt::Append,
+            config: giggle_core::AgentLoopConfig::new(
+                Arc::new(giggle_inference::openai_completions::OpenAiCompletions::new()),
+                giggle_inference::Model {
+                    id: "m".into(),
+                    name: "m".into(),
+                    api: "openai-completions".into(),
+                    provider: "p".into(),
+                    base_url: String::new(),
+                    context_window: None,
+                    max_tokens: None,
+                },
+                giggle_inference::StreamOptions::default(),
+            ),
+        }
+    }
+
+    #[test]
+    fn system_prompt_alone_is_unmodified() {
+        assert_eq!(
+            definition("Be brief.\n").system_prompt_for(&[]),
+            "Be brief.\n"
+        );
+    }
+
+    #[test]
+    fn client_system_text_is_appended() {
+        let client = ["Use French.".to_string(), "No emoji.".to_string()];
+        assert_eq!(
+            definition("Be brief.\n").system_prompt_for(&client),
+            "Be brief.\n\nUse French.\n\nNo emoji."
+        );
     }
 
     #[test]

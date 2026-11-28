@@ -15,33 +15,13 @@ use axum::{
     routing::{get, post},
 };
 use futures_util::StreamExt;
-use giggle_core::{AgentContext, AgentEvent, AgentLoopConfig, agent_loop};
+use giggle_core::{AgentContext, AgentEvent, agent_loop};
+pub use giggle_harness::{AgentDefinition, ClientSystemPrompt};
 use giggle_inference::{
     AssistantMessage, Content, Message, StopReason, Usage, UserMessage, now_millis,
 };
 use serde_json::{Value, json};
 use std::{convert::Infallible, sync::Arc, time::Instant};
-
-/// How a client's own `system`/`developer` messages combine with the agent's
-/// instructions. Only `Append` exists so far (the manifest also names
-/// `replace` and `ignore`; the compiler rejects them until they're built).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum ClientSystemPrompt {
-    /// The agent's instructions, a blank line, then the client's system text.
-    Append,
-}
-
-/// Everything the server needs to run one giggleagent.
-#[derive(Clone)]
-pub struct AgentDefinition {
-    /// Listed by `/v1/models` and echoed as `model` in responses.
-    pub name: String,
-    /// The agent's system prompt, baked in at build time.
-    pub instructions: String,
-    pub client_system_prompt: ClientSystemPrompt,
-    pub config: AgentLoopConfig,
-}
 
 pub fn router(agent: AgentDefinition) -> Router {
     Router::new()
@@ -51,11 +31,57 @@ pub fn router(agent: AgentDefinition) -> Router {
         .with_state(Arc::new(agent))
 }
 
-pub async fn serve(
-    agent: AgentDefinition,
-    listener: tokio::net::TcpListener,
-) -> std::io::Result<()> {
-    axum::serve(listener, router(agent)).await
+/// This adapter's subcommands.
+#[derive(Debug, clap::Subcommand)]
+pub enum Commands {
+    /// Serve the OpenAI-compatible Chat Completions API.
+    Serve(ServeArgs),
+}
+
+#[derive(Debug, Default, clap::Args)]
+pub struct ServeArgs {
+    /// Address to listen on [default: $GIGGLEAGENT_LISTEN, else 127.0.0.1:8080].
+    #[arg(long)]
+    pub listen: Option<String>,
+}
+
+/// What runs when the giggleagent is started without a subcommand.
+pub fn default_command() -> Commands {
+    Commands::Serve(ServeArgs::default())
+}
+
+/// Run one of this adapter's subcommands; returns the process exit code.
+pub async fn dispatch(command: Commands, agent: AgentDefinition) -> i32 {
+    match command {
+        Commands::Serve(args) => serve(args, agent).await,
+    }
+}
+
+async fn serve(args: ServeArgs, agent: AgentDefinition) -> i32 {
+    let listen = args
+        .listen
+        .or_else(|| std::env::var("GIGGLEAGENT_LISTEN").ok())
+        .unwrap_or_else(|| "127.0.0.1:8080".into());
+    let listener = match tokio::net::TcpListener::bind(&listen).await {
+        Ok(listener) => listener,
+        Err(err) => {
+            eprintln!("{}: cannot listen on {listen}: {err}", agent.name);
+            return 1;
+        }
+    };
+    let addr = listener.local_addr().expect("listener has an address");
+    eprintln!(
+        "{}: listening on http://{addr} -> {} (model {}, max turns {})",
+        agent.name, agent.config.model.base_url, agent.config.model.id, agent.config.max_turns
+    );
+    let name = agent.name.clone();
+    match axum::serve(listener, router(agent)).await {
+        Ok(()) => 0,
+        Err(err) => {
+            eprintln!("{name}: server error: {err}");
+            1
+        }
+    }
 }
 
 async fn models(State(agent): State<Arc<AgentDefinition>>) -> Json<Value> {
@@ -177,14 +203,7 @@ fn to_agent_input(
         Some(prompt @ Message::User(_)) => prompt,
         _ => return Err("the last non-system message must have role `user`".into()),
     };
-    let system_prompt = match agent.client_system_prompt {
-        ClientSystemPrompt::Append if client_system.is_empty() => agent.instructions.clone(),
-        ClientSystemPrompt::Append => format!(
-            "{}\n\n{}",
-            agent.instructions.trim_end(),
-            client_system.join("\n\n")
-        ),
-    };
+    let system_prompt = agent.system_prompt_for(&client_system);
     Ok((
         vec![prompt],
         AgentContext {
@@ -337,12 +356,13 @@ fn error(status: StatusCode, kind: &str, message: &str) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use giggle_core::AgentLoopConfig;
     use giggle_inference::{Model, StreamOptions};
 
     fn agent() -> AgentDefinition {
         AgentDefinition {
             name: "a".into(),
-            instructions: "Be brief.\n".into(),
+            system_prompt: "Be brief.\n".into(),
             client_system_prompt: ClientSystemPrompt::Append,
             config: AgentLoopConfig::new(
                 Arc::new(giggle_inference::openai_completions::OpenAiCompletions::new()),

@@ -17,9 +17,10 @@ layer and `pi-agent-core` for the agent loop. See
 |---|---|---|---|
 | [proxyagent](../test-agents/proxyagent/) | `proxy` | The compiler can turn an agent project into a binary. It forwards `/v1/*` byte-for-byte to the upstream. | `moon run proxyagent:e2e` |
 | [promptagent](../test-agents/promptagent/) | `agent` | A baked-in system prompt reaches the model through the real layers: inference client → agent core → UX. | `moon run promptagent:e2e` |
-| [skillagent](../test-agents/skillagent/) | `agent` | A static skill. The catalog goes in the system prompt, the model calls the `skill` tool, the agent core runs it and takes another turn, and the `SKILL.md` body reaches the model as the tool result. Also covers `--max-turns` and the compiler's skill validation. | `moon run skillagent:e2e` |
+| [skillagent](../test-agents/skillagent/) | `agent` | A static skill. The catalog goes in the system prompt, the model calls the `skill` tool, the agent core runs it and takes another turn, and the `SKILL.md` body reaches the model as the tool result. Also covers `--max-turns` and the compiler's skill validation. With `ux = ["openai", "cli"]`, the same binary answers through `serve` and `run`. | `moon run skillagent:e2e` |
+| [cliagent](../test-agents/cliagent/) | `agent` | A CLI-only giggleagent (`ux = ["cli"]`) that reuses skillagent's skill. Covers `run` from an argument and from stdin, `chat` history across turns, `chat` as the default, no `serve`, exit codes, and the compiler's `ux` validation. | `moon run cliagent:e2e` |
 
-All three run hermetically against
+All four run hermetically against
 [mock-inference](../mock-services/mock-inference/src/main.rs), a fake
 OpenAI-spec server:
 - it accepts only the keys in `--keys`;
@@ -105,6 +106,8 @@ Built:
     text after that.
   - With no skills, the instructions are the system prompt, unmodified, and
     there are no tools.
+- **`AgentDefinition` and `ClientSystemPrompt`,** shared by every UX adapter.
+  `system_prompt_for(client_system)` applies the `append` rule.
 - **Configuration still lives in the generated `main.rs`**
   ([templates/agent/main.rs.tmpl](../crates/gigglefactory/templates/agent/main.rs.tmpl)):
   - the embedded instructions and skills;
@@ -118,17 +121,47 @@ Not yet:
 - **Giggle skills,** which replace the markdown with Rust code.
 - **Dynamic skills,** read from files at runtime. They are deferred to their
   own spike, after all four layers are complete.
-- Sessions and their storage, lifecycle hooks, compaction, logging and
-  tracing (servers only write lines to stderr), and plugins.
+- **Sessions and their storage.** The CLI's `chat` keeps one conversation
+  in memory in its own adapter, which is the start of sessions but not a
+  harness feature yet.
+- Lifecycle hooks, compaction, logging and tracing (servers only write lines
+  to stderr), and plugins.
 
 ### Embed library: [crates/giggle-embed](../crates/giggle-embed/src/lib.rs) (built)
 
 `EmbeddedSkill { dir, files }` and `EmbeddedFile { path, bytes }`: raw
 files, with no parsing. The compiler generates the `include_bytes!` lists.
 
-### UX: [crates/giggle-ux-openai](../crates/giggle-ux-openai/src/lib.rs) (partial)
+### UX (partial)
+
+A giggleagent compiles in the adapters listed in the manifest's `ux`
+(default `["openai"]`).
+- Each adapter crate exports a clap `Subcommand` enum, `default_command()`
+  and `dispatch()`.
+- The generated `main` flattens the included enums into one set of
+  subcommands, and the compiler rejects overlapping names.
+- With no subcommand, the first adapter's default command runs.
+
+#### CLI: [crates/giggle-ux-cli](../crates/giggle-ux-cli/src/lib.rs)
 
 Built:
+- **`run [PROMPT]`.** The prompt is the argument or stdin. The reply streams
+  to stdout and tool activity goes to stderr (`→ tool args`,
+  `← tool ok (N chars)` or `error: …`). It exits 0, or 1 on a model error or
+  the turn cap, or 2 on a usage error.
+- **`chat`,** the default command. Each stdin line is one turn, and the
+  history is kept in memory. A `> ` prompt appears only when stdin is a
+  terminal. `/exit` or end-of-file ends it, and a failed turn is reported and
+  left out of the history.
+
+Not yet: a full-screen TUI, slash commands beyond `/exit`, saving or
+resuming a conversation, and Ctrl+C to abort the turn in progress.
+
+#### OpenAI server: [crates/giggle-ux-openai](../crates/giggle-ux-openai/src/lib.rs)
+
+Built:
+- **`serve [--listen ADDR]`,** the default command. The address comes from
+  `--listen`, else `GIGGLEAGENT_LISTEN`, else `127.0.0.1:8080`.
 - **Endpoints:** `POST /v1/chat/completions` (JSON and SSE), `GET /v1/models`
   and `GET /healthz`.
 - **No stored state:** each request runs once. Its messages become the
@@ -153,7 +186,7 @@ Not yet:
 - Client-supplied `tools`, the `tool` message role, and sessions that last
   across requests.
 - Streaming tool progress to the client, authenticating clients, other
-  adapters (Responses API, TUI, A2A, ACP), and sending reasoning to the
+  adapters (Responses API, A2A, ACP), and sending reasoning to the
   client.
 
 ### Compiler: [crates/gigglefactory](../crates/gigglefactory/src/main.rs) (spike)
@@ -169,7 +202,10 @@ Built:
   - `client_system_prompt` (only `append` is accepted);
   - `skills = ["<dir>", …]`: static skill directories, relative to the
     project;
-  - `max_turns` (default 16).
+  - `max_turns` (default 16);
+  - `ux = ["openai", "cli"]`: the UX adapters to compile in, in order
+    (default `["openai"]`). Unknown or duplicate adapters, and overlapping
+    subcommands, are rejected.
 - **Static skills:** for each skill directory, the compiler:
   - validates `SKILL.md` with the harness's parser, and checks that the name
     matches the directory and isn't a duplicate;
@@ -194,8 +230,11 @@ Spike shortcuts to fix:
 - **The CLI depends on `giggle-harness`,** to validate skills, and with it
   the whole runtime stack. It could depend on a smaller skill-spec module
   once the code is split up.
-- **No `check`, `new` or `run` commands,** and no plugins, UX choices or core
-  skills in the manifest.
+- **No `check`, `new` or `run` commands for the compiler,** and no plugins
+  or core skills in the manifest.
+- **The table of UX adapters is hard-coded in the compiler** (`UX_ADAPTERS`:
+  each adapter's name, crate and subcommands), so a new adapter means
+  editing it.
 
 ### Plugins: not started
 
@@ -247,3 +286,4 @@ None of [plugins.md](design/plugins.md) is built yet.
 | #6, #7 | CI: `review` runs on pull requests, `pre-merge` on `main` |
 | #8 | promptagent, `giggle-inference` (named `giggle-llm` at first), `giggle-core` and `giggle-ux-openai` |
 | #9 | skillagent: the tool loop, the `skill` tool, static skills, `giggle-harness` and `giggle-embed` |
+| #10 | cliagent: `giggle-ux-cli` (`run`, `chat`), several UX adapters per giggleagent (`ux`), `AgentDefinition` moved to the harness |

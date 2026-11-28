@@ -38,6 +38,37 @@ unless the agent project says otherwise, is an **OpenAI-compatible server**.
   same for every adapter, so adding an adapter never changes the harness.
 - **Outward (clients):** the protocol itself.
 
+## Several adapters in one giggleagent
+
+*Decided:* the manifest lists the adapters to compile in, in order, as
+`[agent] ux = ["openai", "cli"]`. Without a `ux` key, only `["openai"]` is
+included.
+
+- **Each adapter contributes its own subcommands.** `openai` gives `serve`.
+  `cli` gives `run` and `chat`.
+- **The compiler checks the list.** Every adapter must be known, none can be
+  listed twice, and no two adapters can offer the same subcommand. So one
+  binary can be a server, a CLI, or both.
+- **With no subcommand,** the first adapter's default command runs: `serve`
+  for `openai`, `chat` for `cli`.
+- **Flags that apply to the whole agent,** such as `--max-turns`, work with
+  every subcommand.
+
+## The CLI adapter
+
+- **`run [PROMPT]`** answers one prompt and exits. The prompt is the
+  argument, or all of stdin when the argument is omitted, which suits
+  scripts and pipes.
+- **`chat`** is a conversation: each stdin line is one turn, and the
+  conversation is kept in memory until `/exit` or end-of-file. It shows a
+  `> ` prompt only when stdin is a terminal.
+- **Output:** the reply streams to **stdout**. Tool activity goes to
+  **stderr**, for example `→ skill {"name":"pirate-voice"}` and then
+  `← skill ok (412 chars)`, so you can see what the agent did without it
+  mixing into the reply.
+- **Exit codes:** `run` exits 0 on success, 1 on a model error or the turn
+  cap, and 2 on a usage error.
+
 ## The default adapter: an OpenAI-compatible server
 
 The first version implements the **Chat Completions** API, so that existing
@@ -95,10 +126,9 @@ sequenceDiagram
 | Adapter | What it offers |
 |---|---|
 | OpenAI Responses API | `/v1/responses`, which maps more naturally onto sessions, tool calls and reasoning. |
-| TUI | An interactive terminal interface for using a giggleagent directly. |
+| TUI | A full-screen terminal interface. The CLI adapter's `chat` covers simple use already. |
 | A2A | Agent2Agent protocol, so other agents can find and call a giggleagent. |
 | ACP | Agent Client Protocol, so editors can drive a giggleagent. |
-| One-shot CLI | Input from arguments or standard input, answer on standard output, for scripts. |
 
 ## Open questions
 
