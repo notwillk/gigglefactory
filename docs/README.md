@@ -1,5 +1,11 @@
 # gigglefactory docs
 
+## Status
+
+[status.md](status.md) is the record of where the code stands relative to the
+design. It lists what each layer has built and what it has deferred, the
+spike shortcuts still to fix, the test agents, and the next steps.
+
 ## Design
 
 The design docs describe what gigglefactory builds and how the pieces fit

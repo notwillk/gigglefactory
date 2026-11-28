@@ -5,7 +5,10 @@
 //! - `GET /v1/models` lists one model, `mock-echo`.
 //! - `POST /v1/chat/completions` replies `echo: <last user message>`, as a
 //!   JSON completion or, with `"stream": true`, as SSE chunks ending in
-//!   `data: [DONE]`.
+//!   `data: [DONE]`. With `stream_options.include_usage`, a usage chunk comes
+//!   just before `[DONE]`.
+//! - Records every authorized chat completion request body;
+//!   `GET /_mock/requests` returns them as a JSON array, oldest first.
 
 use axum::{
     Json, Router,
@@ -18,7 +21,11 @@ use axum::{
 };
 use clap::Parser;
 use serde_json::{Value, json};
-use std::{collections::HashSet, convert::Infallible, sync::Arc};
+use std::{
+    collections::HashSet,
+    convert::Infallible,
+    sync::{Arc, Mutex},
+};
 
 const MODEL: &str = "mock-echo";
 
@@ -37,6 +44,9 @@ struct Args {
 }
 
 type Keys = Arc<HashSet<String>>;
+
+/// Request bodies received by `/v1/chat/completions`, oldest first.
+type Recorded = Arc<Mutex<Vec<Value>>>;
 
 #[tokio::main]
 async fn main() {
@@ -65,6 +75,8 @@ async fn main() {
     let app = Router::new()
         .route("/v1/models", get(models))
         .route("/v1/chat/completions", post(chat_completions))
+        .route("/_mock/requests", get(recorded_requests))
+        .with_state(Recorded::default())
         .layer(middleware::from_fn_with_state(keys, require_key));
     axum::serve(listener, app).await.expect("server error");
 }
@@ -104,7 +116,15 @@ async fn models() -> Json<Value> {
     }))
 }
 
-async fn chat_completions(Json(request): Json<Value>) -> Response {
+async fn recorded_requests(State(recorded): State<Recorded>) -> Json<Value> {
+    Json(Value::Array(recorded.lock().expect("lock").clone()))
+}
+
+async fn chat_completions(
+    State(recorded): State<Recorded>,
+    Json(request): Json<Value>,
+) -> Response {
+    recorded.lock().expect("lock").push(request.clone());
     let model = request["model"].as_str().unwrap_or(MODEL).to_string();
     let messages = request["messages"].as_array().cloned().unwrap_or_default();
     let last_user = messages
@@ -121,7 +141,11 @@ async fn chat_completions(Json(request): Json<Value>) -> Response {
     let completion_tokens = reply.split_whitespace().count();
 
     if request["stream"].as_bool().unwrap_or(false) {
-        return stream(&model, &reply);
+        let usage = request["stream_options"]["include_usage"]
+            .as_bool()
+            .unwrap_or(false)
+            .then(|| usage(prompt_tokens, completion_tokens));
+        return stream(&model, &reply, usage);
     }
     Json(json!({
         "id": "chatcmpl-mock",
@@ -133,11 +157,7 @@ async fn chat_completions(Json(request): Json<Value>) -> Response {
             "message": { "role": "assistant", "content": reply },
             "finish_reason": "stop"
         }],
-        "usage": {
-            "prompt_tokens": prompt_tokens,
-            "completion_tokens": completion_tokens,
-            "total_tokens": prompt_tokens + completion_tokens
-        }
+        "usage": usage(prompt_tokens, completion_tokens)
     }))
     .into_response()
 }
@@ -155,7 +175,15 @@ fn text_of(content: &Value) -> String {
     }
 }
 
-fn stream(model: &str, reply: &str) -> Response {
+fn usage(prompt_tokens: usize, completion_tokens: usize) -> Value {
+    json!({
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": prompt_tokens + completion_tokens
+    })
+}
+
+fn stream(model: &str, reply: &str, usage: Option<Value>) -> Response {
     let chunk = |delta: Value, finish: Value| {
         let event = json!({
             "id": "chatcmpl-mock",
@@ -180,6 +208,17 @@ fn stream(model: &str, reply: &str) -> Response {
         events.push(chunk(json!({ "content": piece }), Value::Null));
     }
     events.push(chunk(json!({}), json!("stop")));
+    if let Some(usage) = usage {
+        let event = json!({
+            "id": "chatcmpl-mock",
+            "object": "chat.completion.chunk",
+            "created": 0,
+            "model": model,
+            "choices": [],
+            "usage": usage
+        });
+        events.push(format!("data: {event}\n\n"));
+    }
     events.push("data: [DONE]\n\n".to_string());
 
     let body = futures_util::stream::iter(events.into_iter().map(Ok::<_, Infallible>));

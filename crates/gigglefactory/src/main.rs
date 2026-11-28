@@ -1,7 +1,10 @@
 //! gigglefactory: compiles an agent project into a giggleagent binary.
 //!
-//! Spike: one manifest field (`[agent] name`), one hardcoded runtime (an
-//! OpenAI-spec proxy). The real layers from docs/design come later.
+//! Two runtimes so far:
+//! - `agent` (default): the layered runtime, built from giggle-llm,
+//!   giggle-core and giggle-ux-openai, with the project's instructions baked
+//!   in as the system prompt.
+//! - `proxy`: the original spike, a raw OpenAI-spec proxy.
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
@@ -12,8 +15,14 @@ use std::{
     process::Command,
 };
 
-const CARGO_TEMPLATE: &str = include_str!("../templates/Cargo.toml.tmpl");
-const MAIN_TEMPLATE: &str = include_str!("../templates/main.rs.tmpl");
+const PROXY_CARGO: &str = include_str!("../templates/proxy/Cargo.toml.tmpl");
+const PROXY_MAIN: &str = include_str!("../templates/proxy/main.rs.tmpl");
+const AGENT_CARGO: &str = include_str!("../templates/agent/Cargo.toml.tmpl");
+const AGENT_MAIN: &str = include_str!("../templates/agent/main.rs.tmpl");
+
+/// Where the giggle-* crates live, for the generated crate's path
+/// dependencies. Spike: the CLI must be built from this repository.
+const CRATES_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
 
 #[derive(Parser)]
 #[command(
@@ -48,6 +57,34 @@ struct Manifest {
 #[serde(deny_unknown_fields)]
 struct AgentSection {
     name: String,
+    #[serde(default)]
+    runtime: Runtime,
+    /// Path to the system prompt, relative to the project (runtime = agent).
+    instructions: Option<PathBuf>,
+    /// How a client's own system messages combine with the instructions.
+    client_system_prompt: Option<ClientSystemPrompt>,
+}
+
+#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Runtime {
+    #[default]
+    Agent,
+    Proxy,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum ClientSystemPrompt {
+    #[default]
+    Append,
+    Replace,
+    Ignore,
+}
+
+/// The files of the generated crate, relative to its root.
+struct Generated {
+    files: Vec<(&'static str, Vec<u8>)>,
 }
 
 fn main() -> Result<()> {
@@ -62,21 +99,22 @@ fn build(project: &Path, release: bool) -> Result<()> {
         .with_context(|| format!("reading {}", manifest_path.display()))?;
     let manifest: Manifest =
         toml::from_str(&text).with_context(|| format!("parsing {}", manifest_path.display()))?;
-    let name = manifest.agent.name;
-    validate_name(&name)?;
+    let agent = manifest.agent;
+    validate_name(&agent.name)?;
+    let name = agent.name.clone();
 
-    // Generate the giggleagent crate.
+    let generated = match agent.runtime {
+        Runtime::Proxy => generate_proxy(&agent)?,
+        Runtime::Agent => generate_agent(project, &agent)?,
+    };
+
+    // Write the generated crate.
     let build_dir = project.join(".giggle").join("build");
     fs::create_dir_all(build_dir.join("src"))
         .with_context(|| format!("creating {}", build_dir.display()))?;
-    write_if_changed(
-        &build_dir.join("Cargo.toml"),
-        &CARGO_TEMPLATE.replace("{{name}}", &name),
-    )?;
-    write_if_changed(
-        &build_dir.join("src").join("main.rs"),
-        &MAIN_TEMPLATE.replace("{{name}}", &name),
-    )?;
+    for (path, contents) in &generated.files {
+        write_if_changed(&build_dir.join(path), contents)?;
+    }
 
     // Build it.
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
@@ -105,6 +143,60 @@ fn build(project: &Path, release: bool) -> Result<()> {
     Ok(())
 }
 
+fn generate_proxy(agent: &AgentSection) -> Result<Generated> {
+    if agent.instructions.is_some() || agent.client_system_prompt.is_some() {
+        bail!("`instructions` and `client_system_prompt` only apply to runtime = \"agent\"");
+    }
+    let fill = |template: &str| template.replace("{{name}}", &agent.name).into_bytes();
+    Ok(Generated {
+        files: vec![
+            ("Cargo.toml", fill(PROXY_CARGO)),
+            ("src/main.rs", fill(PROXY_MAIN)),
+        ],
+    })
+}
+
+fn generate_agent(project: &Path, agent: &AgentSection) -> Result<Generated> {
+    let Some(instructions) = &agent.instructions else {
+        bail!("runtime = \"agent\" needs `instructions` (a path to the system prompt)");
+    };
+    let mode = agent.client_system_prompt.unwrap_or_default();
+    if mode != ClientSystemPrompt::Append {
+        bail!(
+            "client_system_prompt = \"{}\" is not implemented yet (only \"append\" is)",
+            format!("{mode:?}").to_lowercase()
+        );
+    }
+    let instructions_path = project.join(instructions);
+    // Read as bytes and embed unmodified.
+    let instructions = fs::read(&instructions_path)
+        .with_context(|| format!("reading {}", instructions_path.display()))?;
+    String::from_utf8(instructions.clone())
+        .with_context(|| format!("{} is not UTF-8", instructions_path.display()))?;
+
+    let crates_dir = Path::new(CRATES_DIR)
+        .canonicalize()
+        .context("locating the giggle-* crates")?;
+    let crates_dir = crates_dir.to_string_lossy();
+    if crates_dir.contains(['"', '\\']) {
+        bail!("unsupported characters in the crates path {crates_dir}");
+    }
+    let fill = |template: &str| {
+        template
+            .replace("{{name}}", &agent.name)
+            .replace("{{crates_dir}}", &crates_dir)
+            .replace("{{client_system_prompt}}", "Append")
+            .into_bytes()
+    };
+    Ok(Generated {
+        files: vec![
+            ("Cargo.toml", fill(AGENT_CARGO)),
+            ("src/main.rs", fill(AGENT_MAIN)),
+            ("instructions.md", instructions),
+        ],
+    })
+}
+
 /// The agent name becomes the crate and binary name, so keep it to a safe subset.
 fn validate_name(name: &str) -> Result<()> {
     let ok = name.chars().next().is_some_and(|c| c.is_ascii_lowercase())
@@ -120,8 +212,8 @@ fn validate_name(name: &str) -> Result<()> {
 }
 
 /// Leave unchanged files alone so cargo doesn't rebuild on every run.
-fn write_if_changed(path: &Path, contents: &str) -> Result<()> {
-    if fs::read_to_string(path).is_ok_and(|existing| existing == contents) {
+fn write_if_changed(path: &Path, contents: &[u8]) -> Result<()> {
+    if fs::read(path).is_ok_and(|existing| existing == contents) {
         return Ok(());
     }
     fs::write(path, contents).with_context(|| format!("writing {}", path.display()))
