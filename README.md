@@ -13,8 +13,8 @@ Run checks with `make check <level>`:
 | --- | --- | --- |
 | `make check quick` | While editing. Fast checks only, such as formatters. | `root:format` (`cargo fmt --all --check`) |
 | `make check pre-commit` | Before committing, or before calling work done. | `root:lint` (clippy), `root:test`, `root:build`, `proxyagent:build` |
-| `make check review` | On a pull request (CI). | `proxyagent:e2e` |
-| `make check pre-merge` | In the merge queue. | Nothing yet |
+| `make check review` | On a pull request (CI: [checks.yml](.github/workflows/checks.yml)). | `proxyagent:e2e` |
+| `make check pre-merge` | In the merge queue (CI runs it on pull requests until a merge queue is set up). | Nothing yet |
 
 Each level includes every level above it, so `pre-merge` runs everything.
 
