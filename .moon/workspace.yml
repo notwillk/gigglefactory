@@ -1,8 +1,10 @@
-# moon workspace: every directory below is one moon project with its own moon.yml.
+# moon workspace. The repo root is the `root` project, which runs cargo for the
+# whole Cargo workspace (moonrepo's Rust guidance: one workspace-wide project
+# avoids cargo build-lock contention between per-crate tasks).
 projects:
-  - "crates/*"
-  - "mock-services/*"
-  - "test-agents/*"
+  root: "."
+  mock-inference: "mock-services/mock-inference"
+  proxyagent: "test-agents/proxyagent"
 
 vcs:
   defaultBranch: "main"

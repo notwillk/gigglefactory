@@ -1,0 +1,25 @@
+# Workspace-wide Rust tasks for the Cargo workspace (all crates at once).
+tasks:
+  format:
+    command: "cargo fmt --all --check"
+    options:
+      cache: false
+  lint:
+    command: "cargo clippy --workspace --all-targets -- -D warnings"
+    options:
+      cache: false
+  test:
+    command: "cargo test --workspace"
+    options:
+      cache: false
+  build:
+    command: "cargo build --workspace"
+    options:
+      cache: false
+
+  # Check levels (inherited from .moon/tasks/all.yml); deps here are added to
+  # the inherited ones.
+  check-quick:
+    deps: ["~:format"]
+  check-pre-commit:
+    deps: ["~:lint", "~:test", "~:build"]
