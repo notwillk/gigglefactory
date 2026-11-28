@@ -15,8 +15,17 @@ const INSTRUCTIONS: &str = include_str!("../instructions.md");
 const DEFAULT_MAX_TURNS: u32 = {{max_turns}};
 
 /// Static skills: each skill's spec files, embedded unmodified.
-static SKILLS: &[giggle_embed::EmbeddedSkill] = &[
-{{skills}}];
+// Unused (and empty) when the agent has no skills.
+#[allow(dead_code)]
+static SPECS: [giggle_embed::EmbeddedSkill; {{skill_count}}] = [
+{{skill_specs}}];
+
+/// Each static skill with its implementation: the spec, or a giggle skill
+/// (which receives its embedded spec).
+fn skills() -> Vec<giggle_harness::StaticSkill> {
+    vec![
+{{skill_constructors}}    ]
+}
 
 // The command line and dispatch, generated from the manifest's `ux`.
 {{ux}}
@@ -27,7 +36,7 @@ async fn main() {
         eprintln!("{AGENT_NAME}: {missing}");
         std::process::exit(2);
     });
-    let harness = giggle_harness::Harness::new(INSTRUCTIONS, SKILLS).unwrap_or_else(|err| {
+    let harness = giggle_harness::Harness::new(INSTRUCTIONS, skills()).unwrap_or_else(|err| {
         eprintln!("{AGENT_NAME}: invalid static skills: {err}");
         std::process::exit(1);
     });

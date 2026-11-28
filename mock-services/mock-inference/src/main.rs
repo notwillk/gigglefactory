@@ -9,8 +9,9 @@
 //!   just before `[DONE]`.
 //! - Scripted tool mode: when a request offers `tools` and holds no `tool`
 //!   result yet, it calls the first tool (arguments: each required
-//!   property's first `enum` value, or `"mock"`). After a `tool` result, it
-//!   replies `tool said: <result>`.
+//!   property's first `enum` value, or `"mock"`; each optional string
+//!   property without an `enum` gets the last user message). After a `tool`
+//!   result, it replies `tool said: <result>`.
 //! - Records every authorized chat completion request body;
 //!   `GET /_mock/requests` returns them as a JSON array, oldest first.
 
@@ -153,7 +154,7 @@ async fn chat_completions(
     if let (Some(tools), false) = (offered, has_tool_result) {
         let function = &tools[0]["function"];
         let name = function["name"].as_str().unwrap_or("tool").to_string();
-        let arguments = mock_arguments(&function["parameters"]).to_string();
+        let arguments = mock_arguments(&function["parameters"], &last_user).to_string();
         let usage = usage(prompt_tokens, 1);
         if streaming {
             return tool_call_stream(&model, &name, &arguments, include_usage.then_some(usage));
@@ -232,17 +233,24 @@ fn usage(prompt_tokens: usize, completion_tokens: usize) -> Value {
 const TOOL_CALL_ID: &str = "call_mock_1";
 
 /// Arguments for a scripted tool call: each required property gets its
-/// schema's first `enum` value, or `"mock"`.
-fn mock_arguments(schema: &Value) -> Value {
+/// schema's first `enum` value, or `"mock"`; each optional string property
+/// without an `enum` gets the last user message (so a tool that works on
+/// text, like the `skill` tool's `input`, receives what the user sent).
+fn mock_arguments(schema: &Value, last_user: &str) -> Value {
+    let required: Vec<&str> = schema["required"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
     let mut arguments = serde_json::Map::new();
-    for name in schema["required"].as_array().into_iter().flatten() {
-        let Some(name) = name.as_str() else { continue };
-        let property = &schema["properties"][name];
-        let value = property["enum"]
-            .get(0)
-            .cloned()
-            .unwrap_or_else(|| json!("mock"));
-        arguments.insert(name.to_string(), value);
+    for (name, property) in schema["properties"].as_object().into_iter().flatten() {
+        let first_enum = property["enum"].get(0).cloned();
+        if required.contains(&name.as_str()) {
+            arguments.insert(name.clone(), first_enum.unwrap_or_else(|| json!("mock")));
+        } else if first_enum.is_none() && property["type"] == "string" {
+            arguments.insert(name.clone(), json!(last_user));
+        }
     }
     Value::Object(arguments)
 }

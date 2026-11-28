@@ -19,8 +19,9 @@ layer and `pi-agent-core` for the agent loop. See
 | [promptagent](../test-agents/promptagent/) | `agent` | A baked-in system prompt reaches the model through the real layers: inference client → agent core → UX. | `moon run promptagent:e2e` |
 | [skillagent](../test-agents/skillagent/) | `agent` | A static skill. The catalog goes in the system prompt, the model calls the `skill` tool, the agent core runs it and takes another turn, and the `SKILL.md` body reaches the model as the tool result. Also covers `--max-turns` and the compiler's skill validation. With `ux = ["openai", "cli"]`, the same binary serves when given no arguments and answers `skillagent -m "message"` on the command line. | `moon run skillagent:e2e` |
 | [cliagent](../test-agents/cliagent/) | `agent` | A CLI-only giggleagent (`ux = ["cli"]`) that reuses skillagent's skill. Covers `cliagent -m "message"`, `--message -` (stdin), a message starting with `-`, `serve` being rejected without the openai adapter, usage when there is no message, exit codes, and the compiler's `ux` validation. | `moon run cliagent:e2e` |
+| [giggleskillagent](../test-agents/giggleskillagent/) | `agent` | A **giggle skill**: `word-stats`, whose spec says to run `scripts/stats.sh`, has a Rust giggle skill (`giggle/v1`) compiled in instead. Covers the giggle skill matching the script's output, the model getting the result rather than the markdown, the catalog coming from the spec, `check` (the chosen implementation, `giggle = "spec"`, spec drift warnings, unknown names), and `spec-hash` matching the sidecar. | `moon run giggleskillagent:e2e` |
 
-All four run hermetically against
+All five run hermetically against
 [mock-inference](../mock-services/mock-inference/src/main.rs), a fake
 OpenAI-spec server:
 - it accepts only the keys in `--keys`;
@@ -97,9 +98,17 @@ Built:
   compiler uses the same code.
 - **`SkillCatalog`,** built from embedded skills. `catalog_prompt()` renders
   an `<available_skills>` block.
-- **`SkillTool`,** the `skill` activation tool. Its parameter is
-  `{ name: enum[skill names] }`, and it returns the `SKILL.md` body without
-  the frontmatter.
+- **`SkillTool`,** the `skill` activation tool. Its parameters are
+  `{ name: enum[skill names], input?: string }`.
+  - For a spec skill it returns the `SKILL.md` body without the frontmatter,
+    and ignores `input`.
+  - For a skill with a giggle skill, it runs `GiggleSkill::activate(input)`.
+- **Giggle skills:** the `GiggleSkill` trait, and
+  `StaticSkill { spec, giggle }` (the embedded spec, plus an optional giggle
+  skill). The catalog entry always comes from the spec. A giggle skill crate
+  exports `giggle_skill(spec) -> Arc<dyn GiggleSkill>`, and the harness
+  re-exports what such a crate needs (`EmbeddedSkill`, `AgentToolResult`,
+  `BoxFuture`).
 - **`Harness`,** which provides `system_prompt()` and `tools()`.
   - With skills, the system prompt is the instructions, a short note on how
     to use skills, then the catalog. The UX layer appends any client system
@@ -118,7 +127,9 @@ Not yet:
 - **Scripts and references for spec skills.** Skills are instructions-only:
   the tool returns only the body. Scripts and references need read and run
   tools.
-- **Giggle skills,** which replace the markdown with Rust code.
+- **A session handle for giggle skills.** `activate` gets only `input`, so
+  a giggle skill can't yet call the model, run tools, add messages or
+  register hooks (see `skills.md`).
 - **Dynamic skills,** read from files at runtime. They are deferred to their
   own spike, after all four layers are complete.
 - **Sessions and their storage.** Every request (server) or invocation
@@ -204,8 +215,10 @@ Built:
   - `runtime = "agent" | "proxy"` (default `agent`);
   - `instructions` (required for `agent`);
   - `client_system_prompt` (only `append` is accepted);
-  - `skills = ["<dir>", …]`: static skill directories, relative to the
-    project;
+  - `skills = [...]`: static skills, as a directory relative to the project
+    or as `{ path, giggle }`. `giggle` names a giggle skill from the skill's
+    `giggle.toml`, or `"spec"`; without it, the sidecar's `default` is
+    used, else the spec;
   - `max_turns` (default 16);
   - `ux = ["openai", "cli"]`: the UX adapters to compile in, in order
     (default `["openai"]`). Unknown or duplicate adapters, and overlapping
@@ -215,7 +228,15 @@ Built:
     matches the directory and isn't a duplicate;
   - embeds every spec file unmodified, using `include_bytes!` with absolute
     paths. It skips `giggle.toml` and `giggle/`, which belong to
-    gigglefactory rather than the spec.
+    gigglefactory rather than the spec;
+  - reads the sidecar `giggle.toml` and chooses the implementation. A chosen
+    giggle skill crate becomes a path dependency, and its `giggle_skill()`
+    is called with the embedded spec;
+  - warns, and still builds, when the spec hash differs from the giggle
+    skill's recorded `spec_hash` (spec drift).
+- **`gigglefactory check <project>`** validates without building and prints
+  each skill's implementation. **`gigglefactory spec-hash <skill-dir>`**
+  prints a skill's spec hash.
 - **The generated giggleagent accepts `--max-turns <n>`,** which overrides
   the manifest's default.
 - **Templates,** in [templates/agent/](../crates/gigglefactory/templates/agent/)
@@ -234,8 +255,17 @@ Spike shortcuts to fix:
 - **The CLI depends on `giggle-harness`,** to validate skills, and with it
   the whole runtime stack. It could depend on a smaller skill-spec module
   once the code is split up.
-- **No `check`, `new` or `run` commands for the compiler,** and no plugins
-  or core skills in the manifest.
+- **No `new` or `run` commands for the compiler,** and no plugins or core
+  skills in the manifest.
+- **Giggle skill crates depend on `giggle-harness` by a relative path,**
+  and they're workspace members only through the
+  `test-agents/*/skills/*/giggle/*` glob, so they only work inside this
+  repository. They also set their `[package]` fields explicitly instead of
+  inheriting them from the workspace, because generated crates outside the
+  workspace depend on them.
+- **There's no harness interface version.** Nothing checks that a giggle
+  skill was built for the harness it's compiled with, beyond the compile
+  itself.
 - **The table of UX adapters is hard-coded in the compiler** (`UX_ADAPTERS`:
   each adapter's name, crate and subcommands), so a new adapter means
   editing it.
@@ -271,9 +301,9 @@ None of [plugins.md](design/plugins.md) is built yet.
    tools, which could be core skills, possibly shipped as giggle skills.
    They also need a decision on sandboxing scripts and on materializing the
    embedded `scripts/` to a temporary directory.
-2. **A giggle skill** for a spec skill, proving that the Rust code replaces
-   the markdown at runtime. The `skill` tool may gain an `input` argument
-   then.
+2. **A session handle for giggle skills,** so a giggle skill can call the
+   model or run tools. That's needed for giggle skills that do more than
+   deterministic work.
 3. **A plugin,** such as a log destination, which proves the harness
    middleware and requires the harness hook points.
 4. **The dynamic skills spike,** once all four layers are complete: skills
@@ -292,3 +322,4 @@ None of [plugins.md](design/plugins.md) is built yet.
 | #9 | skillagent: the tool loop, the `skill` tool, static skills, `giggle-harness` and `giggle-embed` |
 | #10 | cliagent: `giggle-ux-cli` (first with `run` and `chat` subcommands), several UX adapters per giggleagent (`ux`), `AgentDefinition` moved to the harness |
 | #11 | The CLI adapter becomes `agent -m "message"` (send, wait, print), with no `run` or `chat` |
+| this PR | Giggle skills: `GiggleSkill`, the sidecar `giggle.toml`, spec hash, `check` and `spec-hash`, giggleskillagent |

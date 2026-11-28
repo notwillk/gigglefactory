@@ -76,7 +76,7 @@ code=$(cli message "$work/empty" -m "talk like a pirate")
 [ "$code" = 0 ] || fail "message: exit $code"
 jq -n -e --rawfile o "$work/message.out" --rawfile b "$work/skill-body.md" '$o == ("tool said: " + $b)' >/dev/null \
   || fail "message: stdout $(cat "$work/message.out")"
-grep -qxF '→ skill {"name":"pirate-voice"}' "$work/message.err" || fail "message: no tool start line"
+grep -qxF '→ skill {"input":"talk like a pirate","name":"pirate-voice"}' "$work/message.err" || fail "message: no tool start line"
 grep -qE '^← skill ok \([0-9]+ chars\)$' "$work/message.err" || fail "message: no tool end line"
 pass "cliagent -m \"message\": waits for the reply on stdout; skill call and result on stderr"
 

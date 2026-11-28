@@ -1,0 +1,9 @@
+# gigglefactory sidecar: this skill's giggle skills (Rust implementations of
+# its spec). It lives beside SKILL.md, so adding a giggle skill never changes
+# the spec. Record spec_hash with: gigglefactory spec-hash <skill-dir>
+default = "v1"
+
+[[giggle]]
+name = "v1"
+path = "giggle/v1"
+spec_hash = "sha256:8f7a0b7b7e743769bed873fb0937df60307a2131dbc449b26711c84e49cc0973"
