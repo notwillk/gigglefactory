@@ -1,72 +1,49 @@
 //! giggle-ux-cli: a command-line UX adapter (layer 4 in docs/design).
 //!
-//! - `run [PROMPT]`: answer one prompt (the argument, or all of stdin) and
-//!   exit. The reply streams to stdout; tool activity goes to stderr.
-//! - `chat`: one stdin line per turn, with the conversation kept in memory
-//!   for the life of the process.
+//! `agent -m "message"` (or `--message`) sends one message, waits for the
+//! reply, prints it and exits. The reply streams to stdout as it arrives;
+//! tool activity goes to stderr. `--message -` reads the message from stdin.
 //!
 //! Unlike the OpenAI server, this adapter shows what the agent does: every
-//! tool call and its outcome is printed to stderr.
+//! tool call and its outcome is printed to stderr. It adds no subcommands,
+//! only the top-level `--message` option ([`MessageArgs`]).
 
 use futures_util::StreamExt;
 use giggle_core::{AgentContext, AgentEvent, AgentToolResult, agent_loop};
 use giggle_harness::AgentDefinition;
 use giggle_inference::{AssistantMessageEvent, Content, Message, StopReason, UserMessage};
-use std::io::{IsTerminal, Write};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use std::io::Write;
+use tokio::io::AsyncReadExt;
 
-/// This adapter's subcommands.
-#[derive(Debug, clap::Subcommand)]
-pub enum Commands {
-    /// Answer one prompt and exit (the prompt is the argument, or stdin).
-    Run(RunArgs),
-    /// Chat: one line per turn, with the conversation kept in memory.
-    Chat(ChatArgs),
-}
-
+/// This adapter's top-level arguments, flattened into the giggleagent's.
 #[derive(Debug, Default, clap::Args)]
-pub struct RunArgs {
-    /// The prompt. Read from stdin when omitted.
-    pub prompt: Option<String>,
+pub struct MessageArgs {
+    /// Send this message, print the reply and exit. Use `-` to read the
+    /// message from stdin.
+    #[arg(short = 'm', long, value_name = "MESSAGE", allow_hyphen_values = true)]
+    pub message: Option<String>,
 }
 
-#[derive(Debug, Default, clap::Args)]
-pub struct ChatArgs {}
-
-/// What runs when the giggleagent is started without a subcommand.
-pub fn default_command() -> Commands {
-    Commands::Chat(ChatArgs::default())
-}
-
-/// Run one of this adapter's subcommands; returns the process exit code.
-pub async fn dispatch(command: Commands, agent: AgentDefinition) -> i32 {
-    match command {
-        Commands::Run(args) => run(args, agent).await,
-        Commands::Chat(_) => chat(agent).await,
-    }
-}
-
-async fn run(args: RunArgs, agent: AgentDefinition) -> i32 {
-    let prompt = match args.prompt {
-        Some(prompt) => prompt,
-        None => {
-            let mut input = String::new();
-            if let Err(err) = tokio::io::stdin().read_to_string(&mut input).await {
-                eprintln!("{}: reading stdin: {err}", agent.name);
-                return 2;
-            }
-            input
+/// Send one message (from [`MessageArgs`]) and print the reply; returns the process
+/// exit code: 0 on success, 1 on a model error or the turn cap, 2 on a usage
+/// error.
+pub async fn send(message: String, agent: AgentDefinition) -> i32 {
+    let message = if message == "-" {
+        let mut input = String::new();
+        if let Err(err) = tokio::io::stdin().read_to_string(&mut input).await {
+            eprintln!("{}: reading stdin: {err}", agent.name);
+            return 2;
         }
+        input
+    } else {
+        message
     };
-    let prompt = prompt.trim_end_matches(['\n', '\r']);
-    if prompt.trim().is_empty() {
-        eprintln!(
-            "{}: no prompt (pass one as an argument or on stdin)",
-            agent.name
-        );
+    let message = message.trim_end_matches(['\n', '\r']);
+    if message.trim().is_empty() {
+        eprintln!("{}: the message is empty", agent.name);
         return 2;
     }
-    match turn(&agent, &[], prompt).await {
+    match turn(&agent, message).await {
         Ok(_) => 0,
         Err(error) => {
             eprintln!("{}: error: {error}", agent.name);
@@ -75,51 +52,14 @@ async fn run(args: RunArgs, agent: AgentDefinition) -> i32 {
     }
 }
 
-async fn chat(agent: AgentDefinition) -> i32 {
-    let interactive = std::io::stdin().is_terminal();
-    let mut history: Vec<Message> = Vec::new();
-    let mut lines = BufReader::new(tokio::io::stdin()).lines();
-    loop {
-        if interactive {
-            eprint!("> ");
-            let _ = std::io::stderr().flush();
-        }
-        let line = match lines.next_line().await {
-            Ok(Some(line)) => line,
-            Ok(None) => break,
-            Err(err) => {
-                eprintln!("{}: reading stdin: {err}", agent.name);
-                return 2;
-            }
-        };
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        if line == "/exit" {
-            break;
-        }
-        match turn(&agent, &history, line).await {
-            Ok(added) => history.extend(added),
-            // A failed turn is reported and left out of the history.
-            Err(error) => eprintln!("{}: error: {error}", agent.name),
-        }
-    }
-    0
-}
-
-/// Run one prompt against `history`, rendering to stdout/stderr. Returns the
-/// messages the run added, or the error if its last turn failed.
-async fn turn(
-    agent: &AgentDefinition,
-    history: &[Message],
-    prompt: &str,
-) -> Result<Vec<Message>, String> {
+/// Run one message, rendering to stdout/stderr. Returns the messages the
+/// run added, or the error if its last turn failed.
+async fn turn(agent: &AgentDefinition, message: &str) -> Result<Vec<Message>, String> {
     let context = AgentContext {
         system_prompt: Some(agent.system_prompt_for(&[])),
-        messages: history.to_vec(),
+        messages: Vec::new(),
     };
-    let prompts = vec![Message::User(UserMessage::text(prompt))];
+    let prompts = vec![Message::User(UserMessage::text(message))];
     let mut events = agent_loop(prompts, context, agent.config.clone());
     let stdout = std::io::stdout();
     let stderr = std::io::stderr();

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Hermetic end-to-end test: compile cliagent (CLI UX adapter only) with
-# gigglefactory, then drive `run` and `chat` against mock-inference. No
+# gigglefactory, then send it messages against mock-inference. No
 # network or real credentials.
 set -euo pipefail
 
@@ -72,47 +72,42 @@ awk 'f >= 2 { print } /^---$/ { f++ }' "$skill_md" | sed '/./,$!d' >"$work/skill
 : >"$work/empty"
 echo "# checks"
 
-code=$(cli run "$work/empty" run "talk like a pirate")
-[ "$code" = 0 ] || fail "run: exit $code"
-jq -n -e --rawfile o "$work/run.out" --rawfile b "$work/skill-body.md" '$o == ("tool said: " + $b)' >/dev/null \
-  || fail "run: stdout $(cat "$work/run.out")"
-grep -qxF '→ skill {"name":"pirate-voice"}' "$work/run.err" || fail "run: no tool start line"
-grep -qE '^← skill ok \([0-9]+ chars\)$' "$work/run.err" || fail "run: no tool end line"
-pass "run: reply on stdout, skill call and result on stderr"
+code=$(cli message "$work/empty" -m "talk like a pirate")
+[ "$code" = 0 ] || fail "message: exit $code"
+jq -n -e --rawfile o "$work/message.out" --rawfile b "$work/skill-body.md" '$o == ("tool said: " + $b)' >/dev/null \
+  || fail "message: stdout $(cat "$work/message.out")"
+grep -qxF '→ skill {"name":"pirate-voice"}' "$work/message.err" || fail "message: no tool start line"
+grep -qE '^← skill ok \([0-9]+ chars\)$' "$work/message.err" || fail "message: no tool end line"
+pass "cliagent -m \"message\": waits for the reply on stdout; skill call and result on stderr"
 
 echo hello >"$work/hello.in"
-code=$(cli stdin "$work/hello.in" run)
-[ "$code" = 0 ] || fail "run from stdin: exit $code"
+code=$(cli stdin "$work/hello.in" --message -)
+[ "$code" = 0 ] || fail "stdin: exit $code"
 [ "$(last_upstream | jq -r '[.messages[] | select(.role == "user")] | last | .content')" = hello ] \
-  || fail "run from stdin: upstream $(last_upstream | jq -c .messages)"
-pass "run reads the prompt from stdin when no argument is given"
+  || fail "stdin: upstream $(last_upstream | jq -c .messages)"
+pass "cliagent --message - reads the message from stdin"
 
-printf 'first\nsecond\n' >"$work/chat.in"
-code=$(cli chat "$work/chat.in" chat)
-[ "$code" = 0 ] || fail "chat: exit $code"
-[ "$(tail -n1 "$work/chat.out")" = "echo: second" ] || fail "chat: stdout $(cat "$work/chat.out")"
-last_upstream | jq -e '[.messages[] | .role] == ["system", "user", "assistant", "tool", "assistant", "user"]
-  and .messages[1].content == "first" and .messages[5].content == "second"' >/dev/null \
-  || fail "chat: second request $(last_upstream | jq -c '[.messages[] | {role, content}]')"
-! grep -q '^> ' "$work/chat.err" || fail "chat: printed a prompt for piped input"
-pass "chat keeps the first exchange (with its tool call) as history for the second"
-
-printf 'hi\n' >"$work/hi.in"
-code=$(cli default "$work/hi.in")
-[ "$code" = 0 ] && [ -s "$work/default.out" ] || fail "no subcommand: exit $code"
-pass "with no subcommand, a CLI-only agent runs chat"
+code=$(cli dashes "$work/empty" -m "-v is not a flag here")
+[ "$code" = 0 ] || fail "message starting with -: exit $code"
+[ "$(last_upstream | jq -r '[.messages[] | select(.role == "user")] | last | .content')" = "-v is not a flag here" ] \
+  || fail "message starting with -: upstream $(last_upstream | jq -c .messages)"
+pass "a message that starts with - is still sent as the message"
 
 code=$(cli serve "$work/empty" serve)
 [ "$code" = 2 ] || fail "serve: exit $code"
-pass "serve is not available without the openai adapter (exit 2)"
+pass "serve is rejected without the openai adapter (exit 2)"
 
-code=$(KEY=key-bad cli badkey "$work/empty" run "hi")
+code=$(cli noargs "$work/empty")
+[ "$code" = 2 ] && grep -q 'Usage: cliagent \[OPTIONS\]' "$work/noargs.out" || fail "no arguments: exit $code"
+pass "no --message prints usage and exits 2"
+
+code=$(KEY=key-bad cli badkey "$work/empty" -m "hi")
 [ "$code" = 1 ] && grep -q '401' "$work/badkey.err" || fail "bad key: exit $code"
-pass "a model error makes run exit 1 with the error on stderr"
+pass "a model error exits 1 with the error on stderr"
 
-code=$(cli oneturn "$work/empty" --max-turns 1 run "talk like a pirate")
+code=$(cli oneturn "$work/empty" --max-turns 1 -m "talk like a pirate")
 [ "$code" = 1 ] && grep -q 'stopped after 1 turns' "$work/oneturn.err" || fail "--max-turns 1: exit $code"
-pass "--max-turns 1 makes run exit 1 at the turn cap"
+pass "--max-turns 1 exits 1 at the turn cap"
 
 for ux in '["nope"]' '[]'; do
   rm -rf "$work/project"

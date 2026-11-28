@@ -17,8 +17,8 @@ layer and `pi-agent-core` for the agent loop. See
 |---|---|---|---|
 | [proxyagent](../test-agents/proxyagent/) | `proxy` | The compiler can turn an agent project into a binary. It forwards `/v1/*` byte-for-byte to the upstream. | `moon run proxyagent:e2e` |
 | [promptagent](../test-agents/promptagent/) | `agent` | A baked-in system prompt reaches the model through the real layers: inference client → agent core → UX. | `moon run promptagent:e2e` |
-| [skillagent](../test-agents/skillagent/) | `agent` | A static skill. The catalog goes in the system prompt, the model calls the `skill` tool, the agent core runs it and takes another turn, and the `SKILL.md` body reaches the model as the tool result. Also covers `--max-turns` and the compiler's skill validation. With `ux = ["openai", "cli"]`, the same binary answers through `serve` and `run`. | `moon run skillagent:e2e` |
-| [cliagent](../test-agents/cliagent/) | `agent` | A CLI-only giggleagent (`ux = ["cli"]`) that reuses skillagent's skill. Covers `run` from an argument and from stdin, `chat` history across turns, `chat` as the default, no `serve`, exit codes, and the compiler's `ux` validation. | `moon run cliagent:e2e` |
+| [skillagent](../test-agents/skillagent/) | `agent` | A static skill. The catalog goes in the system prompt, the model calls the `skill` tool, the agent core runs it and takes another turn, and the `SKILL.md` body reaches the model as the tool result. Also covers `--max-turns` and the compiler's skill validation. With `ux = ["openai", "cli"]`, the same binary serves when given no arguments and answers `skillagent -m "message"` on the command line. | `moon run skillagent:e2e` |
+| [cliagent](../test-agents/cliagent/) | `agent` | A CLI-only giggleagent (`ux = ["cli"]`) that reuses skillagent's skill. Covers `cliagent -m "message"`, `--message -` (stdin), a message starting with `-`, `serve` being rejected without the openai adapter, usage when there is no message, exit codes, and the compiler's `ux` validation. | `moon run cliagent:e2e` |
 
 All four run hermetically against
 [mock-inference](../mock-services/mock-inference/src/main.rs), a fake
@@ -121,9 +121,8 @@ Not yet:
 - **Giggle skills,** which replace the markdown with Rust code.
 - **Dynamic skills,** read from files at runtime. They are deferred to their
   own spike, after all four layers are complete.
-- **Sessions and their storage.** The CLI's `chat` keeps one conversation
-  in memory in its own adapter, which is the start of sessions but not a
-  harness feature yet.
+- **Sessions and their storage.** Every request (server) or invocation
+  (CLI) is one exchange with no history.
 - Lifecycle hooks, compaction, logging and tracing (servers only write lines
   to stderr), and plugins.
 
@@ -136,26 +135,31 @@ files, with no parsing. The compiler generates the `include_bytes!` lists.
 
 A giggleagent compiles in the adapters listed in the manifest's `ux`
 (default `["openai"]`).
-- Each adapter crate exports a clap `Subcommand` enum, `default_command()`
-  and `dispatch()`.
-- The generated `main` flattens the included enums into one set of
-  subcommands, and the compiler rejects overlapping names.
-- With no subcommand, the first adapter's default command runs.
+- An adapter with subcommands (openai) exports a clap `Subcommand` enum,
+  `default_command()` and `dispatch()`. The generated `main` flattens those
+  enums into one set of subcommands, and the compiler rejects overlapping
+  names.
+- The CLI adapter instead adds the top-level `-m` / `--message` option
+  (`MessageArgs`) and `send()`. At most one adapter may own `--message`.
+- **What runs:** `--message`, if given; otherwise a subcommand; otherwise the
+  first adapter's default. The CLI adapter has no default, so a CLI-first
+  agent prints usage and exits 2.
 
 #### CLI: [crates/giggle-ux-cli](../crates/giggle-ux-cli/src/lib.rs)
 
 Built:
-- **`run [PROMPT]`.** The prompt is the argument or stdin. The reply streams
-  to stdout and tool activity goes to stderr (`→ tool args`,
-  `← tool ok (N chars)` or `error: …`). It exits 0, or 1 on a model error or
-  the turn cap, or 2 on a usage error.
-- **`chat`,** the default command. Each stdin line is one turn, and the
-  history is kept in memory. A `> ` prompt appears only when stdin is a
-  terminal. `/exit` or end-of-file ends it, and a failed turn is reported and
-  left out of the history.
+- **`agent -m "message"`** sends one message, waits, and prints the reply. Use
+  `--message -` to read the message from stdin.
+  - The reply streams to stdout, and tool activity goes to stderr
+    (`→ tool args`, then `← tool ok (N chars)` or `error: …`).
+  - It exits 0, or 1 on a model error or the turn cap, or 2 on a usage
+    error.
 
-Not yet: a full-screen TUI, slash commands beyond `/exit`, saving or
-resuming a conversation, and Ctrl+C to abort the turn in progress.
+Not yet:
+- An interactive, multi-turn mode (chat or TUI).
+- Ctrl+C to abort the turn in progress.
+- **With no message, a CLI-first agent prints usage only after its
+  `INFERENCE_*` variables check passes.** `--help` works without them.
 
 #### OpenAI server: [crates/giggle-ux-openai](../crates/giggle-ux-openai/src/lib.rs)
 
@@ -286,4 +290,5 @@ None of [plugins.md](design/plugins.md) is built yet.
 | #6, #7 | CI: `review` runs on pull requests, `pre-merge` on `main` |
 | #8 | promptagent, `giggle-inference` (named `giggle-llm` at first), `giggle-core` and `giggle-ux-openai` |
 | #9 | skillagent: the tool loop, the `skill` tool, static skills, `giggle-harness` and `giggle-embed` |
-| #10 | cliagent: `giggle-ux-cli` (`run`, `chat`), several UX adapters per giggleagent (`ux`), `AgentDefinition` moved to the harness |
+| #10 | cliagent: `giggle-ux-cli` (first with `run` and `chat` subcommands), several UX adapters per giggleagent (`ux`), `AgentDefinition` moved to the harness |
+| this PR | The CLI adapter becomes `agent -m "message"` (send, wait, print), with no `run` or `chat` |

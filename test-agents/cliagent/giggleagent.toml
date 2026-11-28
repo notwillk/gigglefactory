@@ -5,5 +5,5 @@ runtime = "agent"
 instructions = "instructions.md"
 # Reuses skillagent's static skill rather than copying it.
 skills = ["../skillagent/skills/pirate-voice"]
-# CLI only: `cliagent run [PROMPT]` and `cliagent chat` (the default).
+# CLI only: `cliagent -m "message"` sends one message and prints the reply.
 ux = ["cli"]
