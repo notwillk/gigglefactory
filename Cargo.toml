@@ -1,6 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "mock-services/*"]
+members = [
+  "crates/*",
+  "mock-services/*",
+  # Giggle skill crates in the test agents' skills.
+  "test-agents/*/skills/*/giggle/*",
+]
 
 [workspace.package]
 edition = "2024"

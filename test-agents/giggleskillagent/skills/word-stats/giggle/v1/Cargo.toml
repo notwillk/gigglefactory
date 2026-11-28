@@ -1,0 +1,16 @@
+# A giggle skill: the word-stats spec (../../SKILL.md, scripts/stats.sh)
+# implemented in Rust. Fields are explicit rather than inherited from the
+# workspace, because generated giggleagent crates outside the workspace depend
+# on this crate too.
+[package]
+name = "word-stats-giggle-v1"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+giggle-harness = { path = "../../../../../../crates/giggle-harness" }
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }

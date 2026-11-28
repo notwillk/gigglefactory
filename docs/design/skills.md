@@ -159,7 +159,58 @@ Step 4 is the one place where a giggleagent is not self-contained: the
 script's interpreter (Python, Node and so on) must be installed on the host.
 Removing that dependency is one reason to write a giggle skill.
 
+## Giggle skills: the format (decided)
+
+The first giggle skill is
+`test-agents/giggleskillagent/skills/word-stats/giggle/v1`. It's a Rust
+version of a spec that says to run `scripts/stats.sh`.
+
+**The sidecar `giggle.toml`:**
+
+```toml
+default = "v1"          # used when the manifest doesn't choose
+
+[[giggle]]
+name = "v1"             # names are free-form; versions are the convention
+path = "giggle/v1"      # the giggle skill crate, relative to the skill directory
+spec_hash = "sha256:…"  # the spec this giggle skill was written against
+```
+
+**The spec hash** is SHA-256 over the spec files, which are everything in
+the skill directory except `giggle.toml` and `giggle/`.
+- The files are sorted by relative path. For each one, the hash covers its
+  path, a NUL byte, its length as a little-endian u64, and its bytes.
+- It's written as `sha256:<hex>`.
+- `gigglefactory spec-hash <skill-dir>` prints it.
+
+**The crate contract:** a giggle skill crate depends on `giggle-harness`,
+implements its `GiggleSkill` trait, and exports
+`pub fn giggle_skill(spec: &'static EmbeddedSkill) -> Arc<dyn GiggleSkill>`.
+- The compiler embeds the spec files unmodified and passes them in, so the
+  giggle skill always carries its spec. That includes the string copy of
+  `SKILL.md`.
+- `GiggleSkill::activate(input)` returns the activation tool's result.
+
+**Choosing the implementation** happens in the manifest:
+- `skills = [{ path = "skills/word-stats", giggle = "v1" }]` chooses a giggle
+  skill;
+- `giggle = "spec"` forces the markdown;
+- with no `giggle`, the sidecar's `default` is used, and the spec when there
+  isn't one.
+
+`gigglefactory check` shows the choice.
+
+**Spec drift is a warning.** When the chosen giggle skill's `spec_hash`
+differs from the current spec, `check` and `build` warn and still succeed.
+After checking the giggle skill against the new spec, update `spec_hash`.
+
+**The `skill` tool takes `input`.** Its optional `input` argument is passed
+to `activate`. Spec skills ignore it.
+
 ## Giggle skills at run time
+
+*Built so far:* activation calls `activate(input)`, and the result goes back
+to the model. *The rest of this section is still the plan.*
 
 On activation, the harness calls the giggle skill with the activation request
 and a restricted session handle (see [harness.md](harness.md#interfaces-to-adjacent-layers)).
@@ -186,12 +237,8 @@ ship is still open. Candidates:
 - How is a giggle skill checked against its spec? For example, shared
   scenarios stored with the spec, run against both the spec skill (with a
   model) and the giggle skill, with their results compared.
-- Should spec drift be a warning or an error by default, and how should a
-  giggle skill be marked as checked against a new spec hash?
-- What exactly goes into the spec hash: all spec files, or only `SKILL.md`
-  and `scripts/`?
-- How are giggle skills named in the sidecar: by version (`v1`, `v2`), by a
-  description, or both?
+- Should spec drift ever be an error, for example in CI? (Today it's a
+  warning, and updating `spec_hash` marks the giggle skill as checked.)
 - How does a giggle skill declare which version of the harness interface it
   needs, and what happens when that interface changes?
 - Should scripts in spec skills run in a sandbox?

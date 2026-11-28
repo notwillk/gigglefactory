@@ -5,6 +5,7 @@ projects:
   root: "."
   cliagent: "test-agents/cliagent"
   mock-inference: "mock-services/mock-inference"
+  giggleskillagent: "test-agents/giggleskillagent"
   promptagent: "test-agents/promptagent"
   proxyagent: "test-agents/proxyagent"
   skillagent: "test-agents/skillagent"

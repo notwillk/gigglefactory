@@ -1,10 +1,11 @@
 //! giggle-harness: the harness (layer 3 in docs/design). So far it covers
-//! **static skills** only: skills compiled into the giggleagent.
+//! **static skills**: skills compiled into the giggleagent.
 //!
 //! - [`SkillCatalog`] reads each embedded skill's `SKILL.md` frontmatter and
 //!   renders the `<available_skills>` block for the system prompt.
-//! - [`SkillTool`] is the `skill` activation tool: the model calls it with a
-//!   skill's name and gets the `SKILL.md` body (without frontmatter) back.
+//! - [`SkillTool`] is the `skill` activation tool. For a spec skill it
+//!   returns the `SKILL.md` body (without frontmatter); for a skill with a
+//!   [`GiggleSkill`] compiled in, it runs the giggle skill instead.
 //! - [`Harness`] assembles the system prompt and the tool list.
 //!
 //! Sessions, lifecycle hooks, compaction, logging and plugins are not built
@@ -12,8 +13,10 @@
 
 pub mod skill;
 
-use giggle_core::{AgentTool, AgentToolResult, BoxFuture};
-use giggle_embed::EmbeddedSkill;
+pub use giggle_core::{AgentToolResult, BoxFuture};
+pub use giggle_embed::{EmbeddedFile, EmbeddedSkill};
+
+use giggle_core::AgentTool;
 use serde_json::{Map, Value, json};
 use skill::{SkillError, SkillMd, check_dir, parse_skill_md};
 use std::sync::Arc;
@@ -22,56 +25,108 @@ use std::sync::Arc;
 pub const SKILL_TOOL: &str = "skill";
 
 /// Shown before the catalog, so the model knows how to use it.
-const SKILLS_PREAMBLE: &str = "You have skills: specialized instructions for particular tasks. \
-When a task matches a skill's description, call the `skill` tool with that skill's name to load \
-its full instructions, then follow them.";
+const SKILLS_PREAMBLE: &str = "You have skills for particular tasks. When a task matches a \
+skill's description, call the `skill` tool with that skill's name, plus `input` when the skill \
+works on something you have (such as a piece of text). It returns the skill's instructions to \
+follow, or the skill's result.";
+
+/// A giggle skill: a Rust implementation of a skill's spec, compiled in at
+/// build time, which replaces the markdown at runtime (docs/design/skills.md).
+///
+/// A giggle skill crate exports
+/// `pub fn giggle_skill(spec: &'static EmbeddedSkill) -> Arc<dyn GiggleSkill>`;
+/// the compiler embeds the spec files unmodified and passes them in, so every
+/// giggle skill carries its spec.
+pub trait GiggleSkill: Send + Sync {
+    /// Run the skill, in place of returning its `SKILL.md` body. `input` is
+    /// the `skill` tool's optional `input` argument.
+    fn activate(&self, input: Option<String>) -> BoxFuture<AgentToolResult>;
+}
+
+/// One static skill: its embedded spec, and the giggle skill compiled in for
+/// it, if any.
+#[derive(Clone)]
+pub struct StaticSkill {
+    pub spec: &'static EmbeddedSkill,
+    pub giggle: Option<Arc<dyn GiggleSkill>>,
+}
+
+impl StaticSkill {
+    /// A spec skill: activation returns the markdown.
+    pub fn spec(spec: &'static EmbeddedSkill) -> Self {
+        Self { spec, giggle: None }
+    }
+
+    /// A skill whose giggle skill replaces the markdown.
+    pub fn giggle(spec: &'static EmbeddedSkill, giggle: Arc<dyn GiggleSkill>) -> Self {
+        Self {
+            spec,
+            giggle: Some(giggle),
+        }
+    }
+}
+
+struct CatalogEntry {
+    skill: SkillMd,
+    giggle: Option<Arc<dyn GiggleSkill>>,
+}
 
 /// The static skills compiled into this giggleagent.
-#[derive(Clone, Debug, Default)]
+#[derive(Default)]
 pub struct SkillCatalog {
-    skills: Vec<SkillMd>,
+    entries: Vec<CatalogEntry>,
 }
 
 impl SkillCatalog {
-    /// Parse and validate every embedded skill.
-    pub fn from_embedded(skills: &[EmbeddedSkill]) -> Result<Self, SkillError> {
-        let mut parsed: Vec<SkillMd> = Vec::new();
-        for embedded in skills {
-            let text = embedded.text("SKILL.md").ok_or_else(|| {
-                SkillError(format!("skill `{}` has no UTF-8 SKILL.md", embedded.dir))
-            })?;
+    /// Parse and validate every skill's embedded `SKILL.md`. The catalog
+    /// entry comes from the spec whether or not a giggle skill is compiled in.
+    pub fn from_static(skills: Vec<StaticSkill>) -> Result<Self, SkillError> {
+        let mut entries: Vec<CatalogEntry> = Vec::new();
+        for StaticSkill { spec, giggle } in skills {
+            let text = spec
+                .text("SKILL.md")
+                .ok_or_else(|| SkillError(format!("skill `{}` has no UTF-8 SKILL.md", spec.dir)))?;
             let skill = parse_skill_md(text)
-                .map_err(|e| SkillError(format!("skill `{}`: {e}", embedded.dir)))?;
-            check_dir(&skill, embedded.dir)?;
-            if parsed.iter().any(|s| s.name == skill.name) {
+                .map_err(|e| SkillError(format!("skill `{}`: {e}", spec.dir)))?;
+            check_dir(&skill, spec.dir)?;
+            if entries.iter().any(|e| e.skill.name == skill.name) {
                 return Err(SkillError(format!("duplicate skill name `{}`", skill.name)));
             }
-            parsed.push(skill);
+            entries.push(CatalogEntry { skill, giggle });
         }
-        Ok(Self { skills: parsed })
+        Ok(Self { entries })
     }
 
     pub fn is_empty(&self) -> bool {
-        self.skills.is_empty()
+        self.entries.is_empty()
     }
 
     pub fn names(&self) -> Vec<&str> {
-        self.skills.iter().map(|s| s.name.as_str()).collect()
+        self.entries.iter().map(|e| e.skill.name.as_str()).collect()
     }
 
     pub fn get(&self, name: &str) -> Option<&SkillMd> {
-        self.skills.iter().find(|s| s.name == name)
+        self.entry(name).map(|e| &e.skill)
+    }
+
+    /// Whether `name` has a giggle skill compiled in.
+    pub fn has_giggle(&self, name: &str) -> bool {
+        self.entry(name).is_some_and(|e| e.giggle.is_some())
+    }
+
+    fn entry(&self, name: &str) -> Option<&CatalogEntry> {
+        self.entries.iter().find(|e| e.skill.name == name)
     }
 
     /// The catalog block for the system prompt, in the Agent Skills
     /// integration format.
     pub fn catalog_prompt(&self) -> String {
         let mut out = String::from("<available_skills>\n");
-        for skill in &self.skills {
+        for entry in &self.entries {
             out.push_str(&format!(
                 "<skill>\n<name>{}</name>\n<description>{}</description>\n</skill>\n",
-                escape(&skill.name),
-                escape(skill.description.trim())
+                escape(&entry.skill.name),
+                escape(entry.skill.description.trim())
             ));
         }
         out.push_str("</available_skills>");
@@ -85,8 +140,8 @@ fn escape(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// The `skill` activation tool. For a static spec skill, activation returns
-/// the embedded `SKILL.md` body.
+/// The `skill` activation tool. A spec skill returns its embedded
+/// `SKILL.md` body; a skill with a giggle skill runs it.
 pub struct SkillTool {
     catalog: Arc<SkillCatalog>,
 }
@@ -103,7 +158,8 @@ impl AgentTool for SkillTool {
     }
 
     fn description(&self) -> &str {
-        "Load a skill's full instructions by name. Use it when a task matches one of the available skills."
+        "Use a skill by name. Returns the skill's instructions, or its result for skills that run \
+         directly. Pass `input` when the skill works on something, such as a piece of text."
     }
 
     fn parameters(&self) -> Value {
@@ -113,7 +169,11 @@ impl AgentTool for SkillTool {
                 "name": {
                     "type": "string",
                     "enum": self.catalog.names(),
-                    "description": "The name of the skill to load."
+                    "description": "The name of the skill to use."
+                },
+                "input": {
+                    "type": "string",
+                    "description": "Input for the skill, when it works on something (e.g. the text to analyze)."
                 }
             },
             "required": ["name"],
@@ -126,18 +186,31 @@ impl AgentTool for SkillTool {
         _tool_call_id: String,
         args: Map<String, Value>,
     ) -> BoxFuture<AgentToolResult> {
-        let result = match args.get("name").and_then(Value::as_str) {
-            None => AgentToolResult::error("the `skill` tool needs a `name` argument"),
-            Some(name) => match self.catalog.get(name) {
-                Some(skill) => AgentToolResult::text(skill.body.clone()),
-                None => AgentToolResult::error(format!(
-                    "unknown skill `{name}` (available: {})",
-                    self.catalog.names().join(", ")
-                )),
-            },
+        let Some(name) = args.get("name").and_then(Value::as_str) else {
+            return ready(AgentToolResult::error(
+                "the `skill` tool needs a `name` argument",
+            ));
         };
-        Box::pin(async move { result })
+        let input = args
+            .get("input")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        match self.catalog.entry(name) {
+            Some(CatalogEntry {
+                giggle: Some(giggle),
+                ..
+            }) => giggle.activate(input),
+            Some(entry) => ready(AgentToolResult::text(entry.skill.body.clone())),
+            None => ready(AgentToolResult::error(format!(
+                "unknown skill `{name}` (available: {})",
+                self.catalog.names().join(", ")
+            ))),
+        }
     }
+}
+
+fn ready(result: AgentToolResult) -> BoxFuture<AgentToolResult> {
+    Box::pin(async move { result })
 }
 
 /// How a client's own system text (OpenAI `system`/`developer` messages,
@@ -187,8 +260,8 @@ pub struct Harness {
 impl Harness {
     /// Build from the agent's instructions and its static skills. With no
     /// skills, the instructions are the system prompt, unmodified.
-    pub fn new(instructions: &str, skills: &[EmbeddedSkill]) -> Result<Self, SkillError> {
-        let catalog = Arc::new(SkillCatalog::from_embedded(skills)?);
+    pub fn new(instructions: &str, skills: Vec<StaticSkill>) -> Result<Self, SkillError> {
+        let catalog = Arc::new(SkillCatalog::from_static(skills)?);
         let system_prompt = if catalog.is_empty() {
             instructions.to_string()
         } else {
@@ -227,6 +300,7 @@ mod tests {
     use super::*;
     use giggle_embed::EmbeddedFile;
     use giggle_inference::Content;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     static SKILLS: &[EmbeddedSkill] = &[EmbeddedSkill {
         dir: "pirate-voice",
@@ -238,14 +312,14 @@ mod tests {
 
     #[test]
     fn no_skills_leaves_instructions_unmodified() {
-        let harness = Harness::new("Be brief.\n", &[]).unwrap();
+        let harness = Harness::new("Be brief.\n", vec![]).unwrap();
         assert_eq!(harness.system_prompt(), "Be brief.\n");
         assert!(harness.tools().is_empty());
     }
 
     #[test]
     fn skills_add_the_catalog_and_the_tool() {
-        let harness = Harness::new("Be brief.\n", SKILLS).unwrap();
+        let harness = Harness::new("Be brief.\n", vec![StaticSkill::spec(&SKILLS[0])]).unwrap();
         let prompt = harness.system_prompt();
         assert!(prompt.starts_with("Be brief.\n\nYou have skills"));
         assert!(prompt.ends_with(
@@ -261,9 +335,49 @@ mod tests {
         );
     }
 
+    /// Echoes its input, and records that it ran.
+    struct EchoGiggle {
+        ran: Arc<AtomicBool>,
+    }
+
+    impl GiggleSkill for EchoGiggle {
+        fn activate(&self, input: Option<String>) -> BoxFuture<AgentToolResult> {
+            self.ran.store(true, Ordering::SeqCst);
+            Box::pin(async move {
+                AgentToolResult::text(format!("giggle got {}", input.unwrap_or_default()))
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_giggle_skill_replaces_the_body() {
+        let ran = Arc::new(AtomicBool::new(false));
+        let skill = StaticSkill::giggle(&SKILLS[0], Arc::new(EchoGiggle { ran: ran.clone() }));
+        let harness = Harness::new("x", vec![skill]).unwrap();
+        // The catalog still comes from the spec.
+        assert!(
+            harness
+                .system_prompt()
+                .contains("<name>pirate-voice</name>")
+        );
+        assert!(harness.catalog().has_giggle("pirate-voice"));
+        let tool = &harness.tools()[0];
+        let mut args = Map::new();
+        args.insert("name".into(), json!("pirate-voice"));
+        args.insert("input".into(), json!("hello"));
+        let result = tool.execute("c1".into(), args).await;
+        assert!(ran.load(Ordering::SeqCst));
+        assert_eq!(
+            result.content,
+            vec![Content::Text {
+                text: "giggle got hello".into()
+            }]
+        );
+    }
+
     #[tokio::test]
     async fn skill_tool_returns_the_body() {
-        let harness = Harness::new("x", SKILLS).unwrap();
+        let harness = Harness::new("x", vec![StaticSkill::spec(&SKILLS[0])]).unwrap();
         let tool = &harness.tools()[0];
         let mut args = Map::new();
         args.insert("name".into(), json!("pirate-voice"));
@@ -326,6 +440,6 @@ mod tests {
                 bytes: b"---\nname: pirate-voice\ndescription: d\n---\n",
             }],
         }];
-        assert!(Harness::new("x", BAD).is_err());
+        assert!(Harness::new("x", vec![StaticSkill::spec(&BAD[0])]).is_err());
     }
 }

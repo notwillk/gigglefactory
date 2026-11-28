@@ -106,7 +106,7 @@ jq -e --rawfile b "$work/skill-body.md" '
   (.messages | map(select(.role == "assistant"))[0].tool_calls[0]) as $call
   | (.messages | map(select(.role == "tool"))[0]) as $result
   | $call.function.name == "skill"
-    and ($call.function.arguments | fromjson) == {name: "pirate-voice"}
+    and ($call.function.arguments | fromjson | .name) == "pirate-voice"
     and $result.tool_call_id == $call.id
     and $result.content == $b' \
   "$work/second.json" >/dev/null || fail "second upstream request: $(jq -c '.messages[1:]' "$work/second.json")"

@@ -21,7 +21,7 @@ The manifest describes the agent:
 | Part | What it says |
 |---|---|
 | Agent | The agent's name (which becomes the binary's name and the name in `/v1/models`), its instructions file, and `client_system_prompt` (`append`, `replace` or `ignore`: how a client's own system messages combine with the instructions). |
-| Skills | Which skills to include: core skills by name, and project skills or other skills by path. For each, optionally which giggle skill to use, or the spec skill instead. |
+| Skills | Which skills to include: project skills or other skills by path (core skills by name later). An entry is a path, or `{ path, giggle }` choosing a giggle skill from the skill's `giggle.toml`, or `"spec"`; without a choice the sidecar's default is used. See [skills.md](skills.md#giggle-skills-the-format-decided). |
 | Model | Default limits. Endpoints, keys and the model id are not included; they are run-time settings (`INFERENCE_BASE_URL`, `INFERENCE_API_KEY`, `INFERENCE_MODEL`). |
 | Plugins | Which plugins to include, in order. |
 | UX adapters | `ux = ["openai", "cli"]`: which adapters to include, in order. `openai` adds the `serve` subcommand and `cli` adds the top-level `-m` / `--message` option (`agent -m "message"`); with neither given, the first adapter's default runs. The default is `["openai"]`. |
@@ -31,8 +31,9 @@ The manifest describes the agent:
 | Command | Does |
 |---|---|
 | `gigglefactory new` | Creates an agent project. |
-| `gigglefactory check` | Resolves and validates the project without building it. |
-| `gigglefactory build` | Builds the giggleagent. |
+| `gigglefactory check` | **Built.** Resolves and validates the project without building it, prints which implementation each skill uses, and warns on spec drift. |
+| `gigglefactory build` | **Built.** Builds the giggleagent (after the same validation as `check`). |
+| `gigglefactory spec-hash <skill-dir>` | **Built.** Prints a skill's spec hash, to record as a giggle skill's `spec_hash`. |
 | `gigglefactory run` | Builds the giggleagent and starts it locally. |
 
 ## Key flows
