@@ -3,7 +3,7 @@
 
 use crate::event::{AssistantMessageEvent, DoneReason, ErrorReason, channel_stream};
 use crate::types::{AssistantMessage, Content, Context, Message, Model, StopReason, StreamOptions};
-use crate::{AssistantMessageEventStream, LlmApi};
+use crate::{AssistantMessageEventStream, InferenceApi};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::Sender;
@@ -26,7 +26,7 @@ impl OpenAiCompletions {
     }
 }
 
-impl LlmApi for OpenAiCompletions {
+impl InferenceApi for OpenAiCompletions {
     fn api(&self) -> &str {
         API
     }

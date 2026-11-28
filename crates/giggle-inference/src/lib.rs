@@ -1,5 +1,5 @@
-//! giggle-llm: the LLM client layer (layer 1 in docs/design), modeled on
-//! pi-ai. One interface, [`LlmApi`], over external LLM endpoints; every
+//! giggle-inference: the inference client layer (layer 1 in docs/design), modeled on
+//! pi-ai. One interface, [`InferenceApi`], over external model inference endpoints; every
 //! implementation speaks the same [`AssistantMessageEvent`] protocol, so they
 //! are interchangeable.
 //!
@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 /// One wire protocol to some model endpoint. pi-ai: an `api` implementation
 /// behind `stream()`.
-pub trait LlmApi: Send + Sync {
+pub trait InferenceApi: Send + Sync {
     /// The protocol identifier, e.g. `openai-completions`.
     fn api(&self) -> &str;
 
@@ -33,10 +33,10 @@ pub trait LlmApi: Send + Sync {
     ) -> AssistantMessageEventStream;
 }
 
-/// Run [`LlmApi::stream`] to completion and return the final message
+/// Run [`InferenceApi::stream`] to completion and return the final message
 /// (`stop_reason` is `Error` or `Aborted` on failure). pi-ai: `complete()`.
 pub async fn complete(
-    api: &dyn LlmApi,
+    api: &dyn InferenceApi,
     model: &Model,
     context: &Context,
     options: &StreamOptions,
@@ -67,7 +67,7 @@ pub async fn complete(
 /// A resolved endpoint: the implementation, the model and its options.
 #[derive(Clone)]
 pub struct Endpoint {
-    pub api: Arc<dyn LlmApi>,
+    pub api: Arc<dyn InferenceApi>,
     pub model: Model,
     pub options: StreamOptions,
 }

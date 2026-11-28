@@ -34,7 +34,7 @@ flowchart LR
     end
     subgraph run["Run time"]
         client["Client<br/>(OpenAI SDK, TUI, other agent)"] <--> agent
-        agent <--> provider["LLM provider endpoint"]
+        agent <--> provider["Inference provider endpoint"]
     end
 ```
 
@@ -45,12 +45,12 @@ flowchart TB
     ux["UX layer<br/>OpenAI-compatible server (default), TUI, A2A, ACP"]
     harness["Harness<br/>sessions, lifecycle hooks, skills, compaction, logging"]
     core["Agent core<br/>agent loop, tool execution, streaming, abort"]
-    llm["LLM client<br/>one normalized interface over provider endpoints"]
+    inference["Inference client<br/>one normalized interface over provider endpoints"]
     skills["Skills<br/>spec skills + giggle skills"]
     plugins["Plugins<br/>harness middleware"]
     embed["Embed library<br/>raw skill files, unmodified"]
 
-    ux --> harness --> core --> llm
+    ux --> harness --> core --> inference
     skills -. attach to .-> harness
     plugins -. wrap .-> harness
     skills --> embed
@@ -58,7 +58,7 @@ flowchart TB
 
 | Layer | Doc | In one sentence |
 |---|---|---|
-| 1. LLM client | [llm-client.md](llm-client.md) | Makes every external LLM or reasoning endpoint look the same to the layers above. |
+| 1. Inference client | [inference-client.md](inference-client.md) | Makes every external model endpoint look the same to the layers above. |
 | 2. Agent core | [agent-core.md](agent-core.md) | Runs the agent loop (call the model, run the tools it asks for, repeat), streaming as it goes and stopping on abort. |
 | 3. Harness | [harness.md](harness.md) | Turns the loop into a product: sessions, lifecycle hooks, skills, context compaction, logging and configuration. |
 | 4. UX layer | [ux.md](ux.md) | The ways into a giggleagent. The default is an OpenAI-compatible server. |
@@ -84,7 +84,7 @@ Three parts sit beside the layers:
    copies skill files into the binary byte for byte. Whatever the skill
    author wrote is exactly what the giggleagent carries.
 3. **Dependencies point down.** Each layer depends only on the layer below it.
-   The agent core knows nothing about sessions or skills, and the LLM client
+   The agent core knows nothing about sessions or skills, and the inference client
    knows nothing about tools being executed. Skills and plugins attach to the
    harness and never reach past it into the UX layer.
 4. **Choices are made at compile time.** Which skills, which giggle skill for
@@ -102,7 +102,7 @@ provisional.
 
 | Component | Provisional crate | Role |
 |---|---|---|
-| LLM client | `giggle-llm` | Layer 1, plus one adapter per provider. |
+| Inference client | `giggle-inference` | Layer 1, plus one adapter per provider. |
 | Agent core | `giggle-core` | Layer 2. |
 | Harness | `giggle-harness` | Layer 3, including the interfaces that skills and plugins attach through. |
 | Embed library | `giggle-embed` | Embeds a skill directory's raw files into a binary. |

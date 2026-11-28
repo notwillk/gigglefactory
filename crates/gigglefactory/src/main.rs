@@ -1,7 +1,7 @@
 //! gigglefactory: compiles an agent project into a giggleagent binary.
 //!
 //! Two runtimes so far:
-//! - `agent` (default): the layered runtime, built from giggle-llm,
+//! - `agent` (default): the layered runtime, built from giggle-inference,
 //!   giggle-core and giggle-ux-openai, with the project's instructions baked
 //!   in as the system prompt.
 //! - `proxy`: the original spike, a raw OpenAI-spec proxy.

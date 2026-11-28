@@ -7,7 +7,7 @@
 The design is ahead of the code. Everything below is built **only as far as
 a test agent needs it**: each new test agent forces the next slice of the
 layers into existence (see [Next steps](#next-steps)). Architecture choices
-copy [pi](https://pi.dev/) (`earendil-works/pi`): `pi-ai` for the LLM layer
+copy [pi](https://pi.dev/) (`earendil-works/pi`): `pi-ai` for the inference layer
 and `pi-agent-core` for the agent loop. See [Following pi](#following-pi).
 
 ## Test agents
@@ -15,7 +15,7 @@ and `pi-agent-core` for the agent loop. See [Following pi](#following-pi).
 | Agent | Runtime | What it proves | Test |
 |---|---|---|---|
 | [proxyagent](../test-agents/proxyagent/) | `proxy` | The compiler can turn an agent project into a binary. It forwards `/v1/*` byte-for-byte to the upstream. | `moon run proxyagent:e2e` |
-| [promptagent](../test-agents/promptagent/) | `agent` | A baked-in system prompt reaches the model through the real layers: LLM client → agent core → UX. | `moon run promptagent:e2e` |
+| [promptagent](../test-agents/promptagent/) | `agent` | A baked-in system prompt reaches the model through the real layers: inference client → agent core → UX. | `moon run promptagent:e2e` |
 
 Both run hermetically against [mock-inference](../mock-services/mock-inference/src/main.rs).
 That is a fake OpenAI-spec server: it accepts the keys in `--keys`, echoes
@@ -24,7 +24,7 @@ That is a fake OpenAI-spec server: it accepts the keys in `--keys`, echoes
 
 ## Layers
 
-### LLM client: [crates/giggle-llm](../crates/giggle-llm/src/lib.rs) (partial)
+### Inference client: [crates/giggle-inference](../crates/giggle-inference/src/lib.rs) (partial)
 
 Built:
 - **The pi-ai type set, in full:**
@@ -32,7 +32,7 @@ Built:
     messages;
   - `Content` (text, thinking, image, tool call), `Usage` and `StopReason`;
   - every variant of the `AssistantMessageEvent` protocol.
-- **The `LlmApi` trait,** with one function, `stream(model, context, options)`,
+- **The `InferenceApi` trait,** with one function, `stream(model, context, options)`,
   that returns an event stream. Implementations are interchangeable. A
   `complete()` helper collects the stream into the final message.
 - **`OpenAiCompletions`** (pi's `openai-completions`): Chat Completions with
@@ -136,9 +136,9 @@ the instructions file in the agent template.
 
 | Ours | pi | Differences |
 |---|---|---|
-| `giggle_llm::types` | `pi-ai` `types.ts` | Same serde field names and tags (camelCase, `role` and `type` tags). `Model` drops cost, reasoning and compat. `StopReason` has no `pending` or `deferred`. |
+| `giggle_inference::types` | `pi-ai` `types.ts` | Same serde field names and tags (camelCase, `role` and `type` tags). `Model` drops cost, reasoning and compat. `StopReason` has no `pending` or `deferred`. |
 | `AssistantMessageEvent` | the same | All variants are present. `done`'s reason has no `deferred`. |
-| `LlmApi::stream` | `stream()` / an api implementation | Aborting works by **dropping the stream**, instead of an `AbortSignal`. |
+| `InferenceApi::stream` | `stream()` / an api implementation | Aborting works by **dropping the stream**, instead of an `AbortSignal`. |
 | `giggle_core::agent_loop`, `AgentEvent` | `agentLoop`, `AgentEvent` | No `tool_execution_*` events yet. No `transformContext` or `convertToLlm` hooks. |
 
 ## Conventions the next change should keep
@@ -174,4 +174,4 @@ the instructions file in the agent template.
 | #3, #5 | `make check <level>` and `make devcontainer check\|fix` |
 | #4 | Rust checks run from a single root moon project |
 | #6, #7 | CI: `review` runs on pull requests, `pre-merge` on `main` |
-| #8 | promptagent, `giggle-llm`, `giggle-core` and `giggle-ux-openai` |
+| #8 | promptagent, `giggle-inference`, `giggle-core` and `giggle-ux-openai` |

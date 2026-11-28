@@ -25,7 +25,7 @@ unless the agent project says otherwise, is an **OpenAI-compatible server**.
 ## Not responsible for
 
 - Running the agent. Adapters never call the [agent core](agent-core.md) or
-  the [LLM client](llm-client.md) directly; everything goes through the
+  the [inference client](inference-client.md) directly; everything goes through the
   [harness](harness.md).
 - Storing sessions. Adapters ask the harness for sessions by id.
 - Deciding what is logged. Adapters add protocol details to the harness's

@@ -6,7 +6,7 @@
 
 Things that are specific to gigglefactory take the `giggle` prefix: a
 **giggle skill**, a **giggleagent**. General architecture ideas keep their
-ordinary names: LLM client, agent core, harness, UX layer, plugin, session,
+ordinary names: inference client, agent core, harness, UX layer, plugin, session,
 tool. Don't add the prefix to an ordinary idea just to brand it.
 
 Avoid these synonyms: "Rust skill" or "skill impl" (say *giggle skill*),
@@ -62,13 +62,13 @@ Both giggle skills and the code the compiler generates use it.
 A hash of a skill's spec files. A giggle skill records the spec hash it was
 written against, so the compiler can tell when the spec has changed since.
 
-### LLM client
-Layer 1. The normalization layer over external LLM and reasoning endpoints.
-See [llm-client.md](llm-client.md).
+### Inference client
+Layer 1. The normalization layer over external model inference endpoints (LLMs and reasoning models today; other model types later).
+See [inference-client.md](inference-client.md).
 
 ### Provider
 An external service or local server that runs models, such as the Anthropic
-API, the OpenAI API, or a local OpenAI-compatible server. The LLM client has
+API, the OpenAI API, or a local OpenAI-compatible server. The inference client has
 one **provider adapter** per wire protocol.
 
 ### Agent core

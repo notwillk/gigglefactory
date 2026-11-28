@@ -87,7 +87,7 @@ pub enum ErrorReason {
     Error,
 }
 
-/// A boxed stream of events, as returned by [`crate::LlmApi::stream`].
+/// A boxed stream of events, as returned by [`crate::InferenceApi::stream`].
 pub type AssistantMessageEventStream = Pin<Box<dyn Stream<Item = AssistantMessageEvent> + Send>>;
 
 /// A stream fed by a background task. Dropping the stream closes the channel,

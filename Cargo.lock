@@ -460,14 +460,14 @@ name = "giggle-core"
 version = "0.1.0"
 dependencies = [
  "futures-util",
- "giggle-llm",
+ "giggle-inference",
  "serde",
  "serde_json",
  "tokio",
 ]
 
 [[package]]
-name = "giggle-llm"
+name = "giggle-inference"
 version = "0.1.0"
 dependencies = [
  "futures-util",
@@ -484,7 +484,7 @@ dependencies = [
  "axum",
  "futures-util",
  "giggle-core",
- "giggle-llm",
+ "giggle-inference",
  "serde_json",
  "tokio",
 ]

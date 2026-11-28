@@ -27,7 +27,7 @@ happens while the loop runs, and it stops promptly when it is asked to abort.
   it doesn't end the run.
 - **Streaming.** It emits a single ordered stream of run events: run
   started, model text and reasoning deltas (passed through from the
-  [LLM client](llm-client.md)), tool call started, tool progress, tool call
+  [inference client](inference-client.md)), tool call started, tool progress, tool call
   finished, step finished with usage, and run finished with its stop reason.
 - **Abort.** One cancellation signal covers the whole run. When it fires, the
   core stops the model request in flight, signals any running tools, waits a
@@ -54,7 +54,7 @@ happens while the loop runs, and it stops promptly when it is asked to abort.
 
 ## Interfaces to adjacent layers
 
-- **Downward (LLM client):** for each step the core sends a normalized
+- **Downward (inference client):** for each step the core sends a normalized
   request and the run's cancellation signal, and consumes the stream of
   normalized events.
 - **Upward (harness):** the harness starts a run with messages, tools, limits
@@ -67,7 +67,7 @@ happens while the loop runs, and it stops promptly when it is asked to abort.
 sequenceDiagram
     participant H as Harness
     participant Core as Agent core
-    participant LLM as LLM client
+    participant LLM as Inference client
     participant T as Tools
 
     H->>Core: start run (messages, tools, limits, cancel signal)

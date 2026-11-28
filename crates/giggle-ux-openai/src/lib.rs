@@ -16,7 +16,9 @@ use axum::{
 };
 use futures_util::StreamExt;
 use giggle_core::{AgentContext, AgentEvent, AgentLoopConfig, agent_loop};
-use giggle_llm::{AssistantMessage, Content, Message, StopReason, Usage, UserMessage, now_millis};
+use giggle_inference::{
+    AssistantMessage, Content, Message, StopReason, Usage, UserMessage, now_millis,
+};
 use serde_json::{Value, json};
 use std::{convert::Infallible, sync::Arc, time::Instant};
 
@@ -231,7 +233,8 @@ fn stream_frame(model: &str, id: &str, created: u64, event: AgentEvent) -> Optio
             None,
         )),
         AgentEvent::MessageUpdate {
-            assistant_message_event: giggle_llm::AssistantMessageEvent::TextDelta { delta, .. },
+            assistant_message_event:
+                giggle_inference::AssistantMessageEvent::TextDelta { delta, .. },
             ..
         } => Some(chunk(json!({ "content": delta }), Value::Null, None)),
         AgentEvent::TurnEnd { message } if failed(&message) => {
@@ -285,7 +288,7 @@ fn error(status: StatusCode, kind: &str, message: &str) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use giggle_llm::{Model, StreamOptions};
+    use giggle_inference::{Model, StreamOptions};
 
     fn agent() -> AgentDefinition {
         AgentDefinition {
@@ -293,7 +296,7 @@ mod tests {
             instructions: "Be brief.\n".into(),
             client_system_prompt: ClientSystemPrompt::Append,
             config: AgentLoopConfig {
-                api: Arc::new(giggle_llm::openai_completions::OpenAiCompletions::new()),
+                api: Arc::new(giggle_inference::openai_completions::OpenAiCompletions::new()),
                 model: Model {
                     id: "m".into(),
                     name: "m".into(),

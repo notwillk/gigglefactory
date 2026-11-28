@@ -8,8 +8,8 @@
 //! tool-using agent.
 
 use futures_util::{Stream, StreamExt};
-use giggle_llm::{
-    AssistantMessage, AssistantMessageEvent, Context, LlmApi, Message, Model, StopReason,
+use giggle_inference::{
+    AssistantMessage, AssistantMessageEvent, Context, InferenceApi, Message, Model, StopReason,
     StreamOptions, channel_stream,
 };
 use serde::Serialize;
@@ -27,7 +27,7 @@ pub struct AgentContext {
 /// How the agent calls the model. pi-agent-core: the model and `streamFn`.
 #[derive(Clone)]
 pub struct AgentLoopConfig {
-    pub api: Arc<dyn LlmApi>,
+    pub api: Arc<dyn InferenceApi>,
     pub model: Model,
     pub options: StreamOptions,
 }
@@ -192,16 +192,18 @@ fn partial_of(event: &AssistantMessageEvent) -> &AssistantMessage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use giggle_llm::{AssistantMessageEventStream, Content, DoneReason, ErrorReason, UserMessage};
+    use giggle_inference::{
+        AssistantMessageEventStream, Content, DoneReason, ErrorReason, UserMessage,
+    };
     use std::sync::Mutex;
 
-    /// A scripted LlmApi that records the context it was given.
+    /// A scripted InferenceApi that records the context it was given.
     struct FakeApi {
         fail: bool,
         seen: Mutex<Option<Context>>,
     }
 
-    impl LlmApi for FakeApi {
+    impl InferenceApi for FakeApi {
         fn api(&self) -> &str {
             "fake"
         }
