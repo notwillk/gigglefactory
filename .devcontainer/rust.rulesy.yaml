@@ -1,7 +1,8 @@
-# Rust via rustup, pinned by version and checksum. rustup installs into the
-# vscode user's ~/.cargo and ~/.rustup; its proxies are symlinked into
-# /usr/local/bin so they are on PATH. The Rust toolchain itself is pinned by
-# rust-toolchain.toml at the repository root.
+# Rust via rustup, pinned by version and checksum. rustup installs into
+# $CARGO_HOME and $RUSTUP_HOME (default: the vscode user's ~/.cargo and
+# ~/.rustup; CI points them at a cached directory). Its proxies are symlinked
+# into /usr/local/bin so they are on PATH. The Rust toolchain itself is pinned
+# by rust-toolchain.toml at the repository root.
 # To upgrade rustup, change RUSTUP_VERSION in both the check and the fix, and
 # update the SHA-256 values from
 # https://static.rust-lang.org/rustup/archive/<version>/<target>/rustup-init.sha256
@@ -14,33 +15,39 @@ rules:
     fix: |
       set -euo pipefail
       RUSTUP_VERSION=1.29.3
-      case "$(uname -m)" in
-        x86_64)
-          target=x86_64-unknown-linux-gnu
-          sha256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
-          ;;
-        aarch64|arm64)
-          target=aarch64-unknown-linux-gnu
-          sha256=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282
-          ;;
-        *)
-          echo "Unsupported architecture for rustup: $(uname -m)" >&2
-          exit 1
-          ;;
-      esac
+      cargo_home="${CARGO_HOME:-$HOME/.cargo}"
 
-      tmp=$(mktemp -d)
-      trap 'rm -rf -- "$tmp"' EXIT
-      init="$tmp/rustup-init"
-      curl --proto '=https' --tlsv1.2 --fail --show-error --location --output "$init" \
-        "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/$target/rustup-init"
-      echo "$sha256  $init" | sha256sum --check --quiet
-      chmod +x "$init"
-      "$init" -y --no-modify-path --profile minimal --default-toolchain none
+      # A pinned rustup may already be in $CARGO_HOME (e.g. restored from the
+      # CI cache) and only need linking onto PATH.
+      if [ "$("$cargo_home/bin/rustup" --version 2>/dev/null | awk '{print $2}')" != "$RUSTUP_VERSION" ]; then
+        case "$(uname -m)" in
+          x86_64)
+            target=x86_64-unknown-linux-gnu
+            sha256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
+            ;;
+          aarch64|arm64)
+            target=aarch64-unknown-linux-gnu
+            sha256=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282
+            ;;
+          *)
+            echo "Unsupported architecture for rustup: $(uname -m)" >&2
+            exit 1
+            ;;
+        esac
+
+        tmp=$(mktemp -d)
+        trap 'rm -rf -- "$tmp"' EXIT
+        init="$tmp/rustup-init"
+        curl --proto '=https' --tlsv1.2 --fail --show-error --location --output "$init" \
+          "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/$target/rustup-init"
+        echo "$sha256  $init" | sha256sum --check --quiet
+        chmod +x "$init"
+        "$init" -y --no-modify-path --profile minimal --default-toolchain none
+      fi
 
       for bin in rustup cargo rustc rustdoc rustfmt cargo-fmt cargo-clippy clippy-driver; do
-        if [ -e "$HOME/.cargo/bin/$bin" ]; then
-          sudo -n ln -sfn "$HOME/.cargo/bin/$bin" "/usr/local/bin/$bin"
+        if [ -e "$cargo_home/bin/$bin" ]; then
+          sudo -n ln -sfn "$cargo_home/bin/$bin" "/usr/local/bin/$bin"
         fi
       done
     timeout: 10m

@@ -11,3 +11,6 @@ test-agents/*/bin/
 # Claude Code: per-session worktrees and personal local settings
 .claude/worktrees/
 .claude/settings.local.json
+
+# CI-only cargo/rustup homes (see .github/workflows/checks.yml)
+/.ci-cache/
