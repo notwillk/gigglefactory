@@ -12,5 +12,5 @@ test-agents/*/bin/
 .claude/worktrees/
 .claude/settings.local.json
 
-# CI-only cargo/rustup homes (see .github/workflows/checks.yml)
+# CI-only cargo/rustup homes (see .github/workflows/)
 /.ci-cache/

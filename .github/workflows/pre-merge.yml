@@ -1,0 +1,49 @@
+# Runs `make check pre-merge` on every commit that lands on main, inside the
+# devcontainer (same setup and caching as review.yml). Its cache is saved on
+# main, so pull requests can restore it.
+#
+# TODO: this is a stand-in until the merge queue is enabled. Then run this on
+# `merge_group` events instead, so pre-merge gates the merge rather than
+# checking after it.
+name: pre-merge
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Check every commit on main; don't cancel one run for the next.
+  group: pre-merge-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  # Paths inside the container, where the checkout is /workspaces/<repo>.
+  CONTAINER_ENV: |
+    CARGO_HOME=/workspaces/${{ github.event.repository.name }}/.ci-cache/cargo
+    RUSTUP_HOME=/workspaces/${{ github.event.repository.name }}/.ci-cache/rustup
+    CARGO_INCREMENTAL=0
+
+jobs:
+  pre-merge:
+    name: make check pre-merge
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .ci-cache
+            target
+            test-agents/*/.giggle/build/target
+          key: rust-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '.devcontainer/rust.rulesy.yaml', 'crates/gigglefactory/templates/**') }}
+          restore-keys: rust-${{ runner.os }}-
+      - uses: devcontainers/ci@513af61f4de4f75d37e4438f184ba4358f0fc1ca # v0.3.1900000450
+        with:
+          push: never
+          env: ${{ env.CONTAINER_ENV }}
+          runCmd: make check pre-merge

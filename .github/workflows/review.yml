@@ -1,13 +1,15 @@
-# Runs the `make check` levels for pull requests inside the devcontainer, so
-# CI uses the same Rulesy-pinned tools (moon, Rust) as local development.
+# Runs `make check review` on pull requests, inside the devcontainer so CI
+# uses the same Rulesy-pinned tools (moon, Rust) as local development.
+# `make check pre-merge` runs after a commit lands on main (pre-merge.yml).
 #
 # Caching: the checkout is bind-mounted into the container, so everything
 # under it is visible to actions/cache on the runner. CI points CARGO_HOME and
 # RUSTUP_HOME at .ci-cache/ in the checkout, and caches those together with the
 # cargo target directories. A warm cache skips the rustup and toolchain
 # downloads (the Rust Rulesy rule reuses a pinned rustup it finds there) and
-# most compilation.
-name: checks
+# most compilation. Pull requests can restore the cache that pre-merge.yml
+# saves on main.
+name: review
 
 on:
   pull_request:
@@ -17,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: checks-${{ github.ref }}
+  group: review-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -47,25 +49,3 @@ jobs:
           push: never
           env: ${{ env.CONTAINER_ENV }}
           runCmd: make check review
-
-  # TODO: once the merge queue is set up, move this job to run on
-  # `merge_group` events instead of on every pull request.
-  pre-merge:
-    name: make check pre-merge
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            .ci-cache
-            target
-            test-agents/*/.giggle/build/target
-          key: rust-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '.devcontainer/rust.rulesy.yaml', 'crates/gigglefactory/templates/**') }}
-          restore-keys: rust-${{ runner.os }}-
-      - uses: devcontainers/ci@513af61f4de4f75d37e4438f184ba4358f0fc1ca # v0.3.1900000450
-        with:
-          push: never
-          env: ${{ env.CONTAINER_ENV }}
-          runCmd: make check pre-merge
