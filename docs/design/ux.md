@@ -44,30 +44,37 @@ unless the agent project says otherwise, is an **OpenAI-compatible server**.
 `[agent] ux = ["openai", "cli"]`. Without a `ux` key, only `["openai"]` is
 included.
 
-- **Each adapter contributes its own subcommands.** `openai` gives `serve`.
-  `cli` gives `run` and `chat`.
+- **Each adapter shapes part of the command line.** `openai` adds the
+  `serve` subcommand. `cli` adds the top-level `-m` / `--message` option, so
+  `agent -m "message"` sends a message.
+  - A flag rather than a bare argument keeps a message from being mistaken
+    for a subcommand, for example a message that is just the word "serve",
+    and lets a message start with `-`.
 - **The compiler checks the list.** Every adapter must be known, none can be
-  listed twice, and no two adapters can offer the same subcommand. So one
-  binary can be a server, a CLI, or both.
-- **With no subcommand,** the first adapter's default command runs: `serve`
-  for `openai`, `chat` for `cli`.
-- **Flags that apply to the whole agent,** such as `--max-turns`, work with
-  every subcommand.
+  listed twice, no two adapters can offer the same subcommand, and at most
+  one can own `--message`. So one binary can be a server, a CLI, or both.
+- **What runs:**
+  - `--message`, if given;
+  - otherwise a subcommand, if one is given;
+  - otherwise the first adapter's default. That's `serve` for `openai`. The
+    `cli` adapter has no default, so a CLI-first agent prints usage and
+    exits 2.
+- **Flags that apply to the whole agent,** such as `--max-turns`, work
+  everywhere.
 
 ## The CLI adapter
 
-- **`run [PROMPT]`** answers one prompt and exits. The prompt is the
-  argument, or all of stdin when the argument is omitted, which suits
-  scripts and pipes.
-- **`chat`** is a conversation: each stdin line is one turn, and the
-  conversation is kept in memory until `/exit` or end-of-file. It shows a
-  `> ` prompt only when stdin is a terminal.
-- **Output:** the reply streams to **stdout**. Tool activity goes to
-  **stderr**, for example `→ skill {"name":"pirate-voice"}` and then
+- **`agent -m "message"`** (or `--message`) sends one message, waits for
+  the reply, prints it and exits. `--message -` reads the message from
+  stdin, which suits scripts and pipes.
+- **Output:** the reply streams to **stdout** as it arrives. Tool activity
+  goes to **stderr**, for example `→ skill {"name":"pirate-voice"}` and then
   `← skill ok (412 chars)`, so you can see what the agent did without it
   mixing into the reply.
-- **Exit codes:** `run` exits 0 on success, 1 on a model error or the turn
-  cap, and 2 on a usage error.
+- **Exit codes:** 0 on success, 1 on a model error or the turn cap, and 2 on
+  a usage error, such as no message or an empty one.
+- **Each invocation is one exchange.** No conversation is kept between
+  invocations.
 
 ## The default adapter: an OpenAI-compatible server
 
@@ -126,7 +133,7 @@ sequenceDiagram
 | Adapter | What it offers |
 |---|---|
 | OpenAI Responses API | `/v1/responses`, which maps more naturally onto sessions, tool calls and reasoning. |
-| TUI | A full-screen terminal interface. The CLI adapter's `chat` covers simple use already. |
+| TUI or chat | An interactive, multi-turn terminal interface. The CLI adapter sends one message per invocation. |
 | A2A | Agent2Agent protocol, so other agents can find and call a giggleagent. |
 | ACP | Agent Client Protocol, so editors can drive a giggleagent. |
 

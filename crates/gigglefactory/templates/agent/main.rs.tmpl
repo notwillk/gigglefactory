@@ -2,7 +2,7 @@
 //!
 //! Wiring: inference client (giggle-inference) -> agent core (giggle-core)
 //! -> harness (giggle-harness: static skills, system prompt) -> the UX
-//! adapters listed in the manifest's `ux`, each contributing subcommands.
+//! adapters listed in the manifest's `ux`, which shape the command line.
 
 use clap::Parser;
 use giggle_core::AgentLoopConfig;
@@ -18,22 +18,8 @@ const DEFAULT_MAX_TURNS: u32 = {{max_turns}};
 static SKILLS: &[giggle_embed::EmbeddedSkill] = &[
 {{skills}}];
 
-#[derive(Parser)]
-#[command(name = AGENT_NAME, about = "A giggleagent built by gigglefactory")]
-struct Args {
-    /// Most assistant turns per request (overrides the manifest's max_turns).
-    #[arg(long, global = true, default_value_t = DEFAULT_MAX_TURNS, value_parser = clap::value_parser!(u32).range(1..))]
-    max_turns: u32,
-    /// Without a subcommand, the first UX adapter's default command runs.
-    #[command(subcommand)]
-    command: Option<Command>,
-}
-
-/// The subcommands of every UX adapter compiled in.
-#[derive(clap::Subcommand)]
-enum Command {
-{{ux_commands}}}
-
+// The command line and dispatch, generated from the manifest's `ux`.
+{{ux}}
 #[tokio::main]
 async fn main() {
     let args = Args::parse();
@@ -55,8 +41,5 @@ async fn main() {
         client_system_prompt: ClientSystemPrompt::{{client_system_prompt}},
         config,
     };
-    let command = args.command.unwrap_or_else(|| {{ux_default}});
-    let code = match command {
-{{ux_dispatch}}    };
-    std::process::exit(code);
+    std::process::exit(dispatch(args, agent).await);
 }

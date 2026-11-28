@@ -73,12 +73,14 @@ struct AgentSection {
 }
 
 /// A UX adapter the compiler knows: manifest name, crate, generated enum
-/// variant, and the subcommands it contributes (which must not overlap).
+/// variant, the subcommands it contributes (which must not overlap), and
+/// whether it takes the top-level `--message` option (at most one may).
 struct UxAdapter {
     name: &'static str,
     krate: &'static str,
     variant: &'static str,
     commands: &'static [&'static str],
+    message: bool,
 }
 
 const UX_ADAPTERS: &[UxAdapter] = &[
@@ -87,12 +89,14 @@ const UX_ADAPTERS: &[UxAdapter] = &[
         krate: "giggle-ux-openai",
         variant: "Openai",
         commands: &["serve"],
+        message: false,
     },
     UxAdapter {
         name: "cli",
         krate: "giggle-ux-cli",
         variant: "Cli",
-        commands: &["run", "chat"],
+        commands: &[],
+        message: true,
     },
 ];
 
@@ -241,9 +245,7 @@ fn generate_agent(project: &Path, agent: &AgentSection) -> Result<Generated> {
             .replace("{{client_system_prompt}}", "Append")
             .replace("{{max_turns}}", &max_turns.to_string())
             .replace("{{skills}}", &skills)
-            .replace("{{ux_commands}}", &ux.commands)
-            .replace("{{ux_dispatch}}", &ux.dispatch)
-            .replace("{{ux_default}}", &ux.default)
+            .replace("{{ux}}", &ux.items)
             .into_bytes()
     };
     Ok(Generated {
@@ -259,16 +261,14 @@ fn generate_agent(project: &Path, agent: &AgentSection) -> Result<Generated> {
 struct UxCode {
     /// Cargo dependency lines (containing `{{crates_dir}}`).
     deps: String,
-    /// Variants of the generated `Command` enum.
-    commands: String,
-    /// Match arms dispatching each variant.
-    dispatch: String,
-    /// The command to run when none is given: the first adapter's default.
-    default: String,
+    /// The `Args` struct, the `Command` enum (if any adapter has
+    /// subcommands), and `async fn dispatch(args, agent) -> i32`.
+    items: String,
 }
 
 /// Validate the manifest's `ux` list (non-empty, known, no duplicates, no
-/// overlapping subcommands) and generate the wiring for it.
+/// overlapping subcommands, at most one owner of `--message`) and generate the
+/// command line and dispatch for it.
 fn ux_code(ux: Option<&[String]>) -> Result<UxCode> {
     let names: Vec<&str> = match ux {
         None => vec!["openai"],
@@ -297,35 +297,93 @@ fn ux_code(ux: Option<&[String]>) -> Result<UxCode> {
                 );
             }
         }
+        if adapter.message
+            && let Some(other) = chosen.iter().find(|a| a.message)
+        {
+            bail!(
+                "ux adapters `{}` and `{}` both take the top-level --message option",
+                other.name,
+                adapter.name
+            );
+        }
         chosen.push(adapter);
     }
     let module = |a: &UxAdapter| a.krate.replace('-', "_");
-    let mut code = UxCode {
-        deps: String::new(),
-        commands: String::new(),
-        dispatch: String::new(),
-        default: format!(
-            "Command::{}({}::default_command())",
-            chosen[0].variant,
-            module(chosen[0])
-        ),
-    };
+    let with_commands: Vec<&&UxAdapter> =
+        chosen.iter().filter(|a| !a.commands.is_empty()).collect();
+    let messenger = chosen.iter().find(|a| a.message);
+
+    let mut deps = String::new();
     for adapter in &chosen {
-        let module = module(adapter);
-        code.deps.push_str(&format!(
+        deps.push_str(&format!(
             "{} = {{ path = \"{{{{crates_dir}}}}/{}\" }}\n",
             adapter.krate, adapter.krate
         ));
-        code.commands.push_str(&format!(
-            "    #[command(flatten)]\n    {}({module}::Commands),\n",
-            adapter.variant
-        ));
-        code.dispatch.push_str(&format!(
-            "        Command::{}(command) => {module}::dispatch(command, agent).await,\n",
-            adapter.variant
+    }
+
+    // The command line.
+    let mut items = String::from(
+        "#[derive(Parser)]\n\
+         #[command(name = AGENT_NAME, about = \"A giggleagent built by gigglefactory\")]\n\
+         struct Args {\n    \
+         /// Most assistant turns per request (overrides the manifest's max_turns).\n    \
+         #[arg(long, global = true, default_value_t = DEFAULT_MAX_TURNS, value_parser = clap::value_parser!(u32).range(1..))]\n    \
+         max_turns: u32,\n",
+    );
+    if let Some(adapter) = messenger {
+        items.push_str(&format!(
+            "    #[command(flatten)]\n    message: {}::MessageArgs,\n",
+            module(adapter)
         ));
     }
-    Ok(code)
+    if !with_commands.is_empty() {
+        items.push_str("    #[command(subcommand)]\n    command: Option<Command>,\n");
+    }
+    items.push_str("}\n");
+    if !with_commands.is_empty() {
+        items.push_str("\n/// The subcommands of every UX adapter compiled in.\n#[derive(clap::Subcommand)]\nenum Command {\n");
+        for adapter in &with_commands {
+            items.push_str(&format!(
+                "    #[command(flatten)]\n    {}({}::Commands),\n",
+                adapter.variant,
+                module(adapter)
+            ));
+        }
+        items.push_str("}\n");
+    }
+
+    // Dispatch: --message wins, then a subcommand, then the first adapter's
+    // default (help, for an adapter that has no default command).
+    let default = if chosen[0].commands.is_empty() {
+        "{\n            let _ = <Args as clap::CommandFactory>::command().print_help();\n            2\n        }"
+            .to_string()
+    } else {
+        format!(
+            "{m}::dispatch({m}::default_command(), agent).await",
+            m = module(chosen[0])
+        )
+    };
+    items.push_str("\nasync fn dispatch(args: Args, agent: AgentDefinition) -> i32 {\n");
+    if let Some(adapter) = messenger {
+        items.push_str(&format!(
+            "    if let Some(message) = args.message.message {{\n        return {}::send(message, agent).await;\n    }}\n",
+            module(adapter)
+        ));
+    }
+    if with_commands.is_empty() {
+        items.push_str(&format!("    let _ = &agent;\n    {default}\n}}\n"));
+    } else {
+        items.push_str("    match args.command {\n");
+        for adapter in &with_commands {
+            items.push_str(&format!(
+                "        Some(Command::{}(command)) => {}::dispatch(command, agent).await,\n",
+                adapter.variant,
+                module(adapter)
+            ));
+        }
+        items.push_str(&format!("        None => {default},\n    }}\n}}\n"));
+    }
+    Ok(UxCode { deps, items })
 }
 
 fn known_ux() -> String {

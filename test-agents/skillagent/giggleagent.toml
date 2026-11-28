@@ -10,5 +10,5 @@ skills = ["skills/pirate-voice"]
 # Default turn cap per request; `skillagent --max-turns <n>` overrides it.
 max_turns = 8
 # UX adapters, in order (the first one's default command runs when no
-# subcommand is given): `serve` from openai, `run` and `chat` from cli.
+# subcommand is given): `serve` from openai; cli adds `skillagent -m "message"`.
 ux = ["openai", "cli"]

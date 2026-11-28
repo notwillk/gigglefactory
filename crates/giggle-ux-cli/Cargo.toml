@@ -1,7 +1,7 @@
 [package]
 name = "giggle-ux-cli"
 version = "0.1.0"
-description = "UX adapter: a command-line interface (one-shot `run` and interactive `chat`) for a giggleagent"
+description = "UX adapter: a command-line interface for a giggleagent (send a message, print the reply)"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
