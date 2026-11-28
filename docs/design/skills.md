@@ -1,0 +1,181 @@
+# Skills
+
+> Status: draft. Names marked *provisional* may change.
+
+A [skill](glossary.md#skill) is a capability that a giggleagent can activate
+during a conversation. gigglefactory skills are a **superset of the
+[Agent Skills](https://agentskills.io/specification) standard**. Every skill
+starts as a [spec skill](glossary.md#spec-skill): markdown and scripts that
+any Agent Skills-compatible agent can use. Later it can gain one or more
+[giggle skills](glossary.md#giggle-skill), which are Rust code that does what
+the spec describes, more efficiently.
+
+## What the standard defines
+
+The Agent Skills standard defines a skill as a directory containing a
+`SKILL.md` file: YAML frontmatter followed by markdown instructions.
+
+- **Frontmatter.** `name` is required (1–64 characters: lowercase letters,
+  digits and single hyphens, and it must match the directory name).
+  `description` is required (up to 1024 characters, saying what the skill
+  does and when to use it). `license`, `compatibility`, `metadata` (a map of
+  strings to strings) and `allowed-tools` (experimental) are optional.
+- **Optional directories.** `scripts/` holds executable code, `references/`
+  holds documents read on demand, and `assets/` holds templates, images and
+  data. The standard allows any other files and directories as well.
+- **Progressive disclosure.** Only `name` and `description` (about 100 tokens)
+  are loaded at startup. The `SKILL.md` body (recommended under 5000 tokens)
+  is loaded when the skill is activated. Resources are loaded only when they
+  are needed.
+- **Validation.** The `skills-ref` reference library validates a skill
+  (`skills-ref validate ./my-skill`).
+
+## What gigglefactory adds
+
+gigglefactory never changes `SKILL.md` or the standard directories. Its
+additions sit beside them, so a gigglefactory skill stays a valid,
+portable Agent Skill.
+
+```text
+summarize-pr/
+├── SKILL.md         # the spec (Agent Skills standard)
+├── scripts/         # standard, optional
+├── references/      # standard, optional
+├── assets/          # standard, optional
+├── giggle.toml      # sidecar manifest (provisional name)
+└── giggle/          # giggle skills (provisional layout)
+    ├── v1/          # one Rust crate per giggle skill
+    └── v2/
+```
+
+- **The sidecar manifest** lists the skill's giggle skills: for each, its
+  name, its directory, and the [spec hash](glossary.md#spec-hash) it was
+  written against. It also says which one is the default, normally the newest.
+- **Each giggle skill** is a Rust crate that attaches to the
+  [harness](harness.md).
+- **The spec files** are everything in the skill directory except the
+  sidecar manifest and `giggle/`. They are what gets embedded and hashed.
+
+The extras live in a sidecar instead of in `SKILL.md`'s `metadata` field for
+two reasons. Adding a giggle skill must never change the spec it implements.
+And `metadata` only holds flat strings.
+
+## Spec skills and giggle skills
+
+The spec skill is the source of truth. A giggle skill is a codified
+interpretation of it.
+
+- **A giggle skill replaces the markdown at run time.** When a giggle skill
+  is compiled in, activating the skill runs the giggle skill. The `SKILL.md`
+  body is not loaded into the model's context the usual way.
+- **A giggle skill still carries its spec.** Through the
+  [embed library](#embed-library), every giggle skill holds an unmodified
+  string copy of its `SKILL.md`, and copies of its other spec files. The
+  harness builds the skill catalog entry (name and description) from that
+  embedded `SKILL.md`, so the model sees the same entry whether or not a
+  giggle skill is compiled in. The giggle skill can also give parts of its
+  spec to the model when that helps, for example by quoting a reference file
+  or putting a section of instructions in front of a sub-request.
+- **A giggle skill can still use the model.** "More efficient" doesn't have
+  to mean "no LLM". A giggle skill might do the deterministic parts in code
+  and make small, focused model calls for the parts that need judgment.
+
+## Development lifecycle
+
+```mermaid
+flowchart LR
+    write["1. Write the spec skill<br/>(SKILL.md + scripts)"] --> try["2. Use it as a spec skill<br/>in a giggleagent or any Agent Skills client"]
+    try --> codify["3. A coding agent writes<br/>a giggle skill from the spec"]
+    codify --> check["4. Check the giggle skill<br/>against the spec"]
+    check --> ship["5. Compile it into giggleagents<br/>in place of the markdown"]
+    ship -. spec changes or a better approach .-> codify
+```
+
+1. Write the skill as markdown and scripts.
+2. Use it as a spec skill until it does what you want. At this stage it works
+   in any Agent Skills-compatible agent, not only in a giggleagent.
+3. Ask a coding agent to create a giggle skill from the spec skill. The spec
+   is the prompt for that work.
+4. Check the giggle skill against the spec (see open questions), and record
+   the spec hash it was written against in the sidecar manifest.
+5. Agent projects that include the skill now use the giggle skill by default.
+
+### Several giggle skills per skill
+
+A skill can collect several giggle skills over time while its spec stays the
+same: a faster rewrite, one that uses a different library, or an experiment.
+Older ones are kept so that agent projects can pin them.
+
+- **One giggle skill is chosen per skill, at compile time.** The agent
+  project can name one; otherwise the sidecar's default is used. The agent
+  project can also choose the spec skill even when giggle skills exist. Only
+  the chosen giggle skill is compiled into the giggleagent.
+- **Spec drift.** If a skill's current spec hash doesn't match the hash a
+  giggle skill was written against, the [compiler](compiler.md) warns that
+  the giggle skill may no longer match its spec.
+
+## Embed library
+
+The embed library is a deliberately small core library. It copies a skill
+directory's spec files into a binary at build time, byte for byte (in Rust,
+with `include_str!` for text and `include_bytes!` for binary files such as
+images in `assets/`). It doesn't parse, render, minify or rewrite anything.
+
+- Giggle skills use it to carry their own spec.
+- Code generated by the compiler uses it to embed spec skills that have no
+  giggle skill compiled in.
+- The harness reads frontmatter from the embedded `SKILL.md` at run time.
+  Parsing happens there, not in the embed library.
+
+## Spec skills at run time
+
+A skill with no giggle skill compiled in behaves as the standard describes:
+
+1. At startup, its `name` and `description` go into the skill catalog.
+2. On activation, the harness adds the embedded `SKILL.md` body to context.
+3. When the model asks for a reference or asset, the harness serves it from
+   the embedded files.
+4. To run a script, the harness writes the embedded `scripts/` to a private
+   temporary directory and runs it from there.
+
+Step 4 is the one place where a giggleagent is not self-contained: the
+script's interpreter (Python, Node and so on) must be installed on the host.
+Removing that dependency is one reason to write a giggle skill.
+
+## Giggle skills at run time
+
+On activation, the harness calls the giggle skill with the activation request
+and a restricted session handle (see [harness.md](harness.md#interfaces-to-adjacent-layers)).
+Through that handle the giggle skill can read its embedded spec, add messages,
+call the model, run tools, register hooks while it is active, emit events,
+and notice an abort. What it returns goes back to the model as the result of
+the activation tool.
+
+## Core skills
+
+gigglefactory ships a set of core skills in this repository, each with its
+spec and any giggle skills, which agent projects can include. Which ones to
+ship is still open. Candidates:
+
+- Reading and writing files in a workspace directory.
+- Running shell commands.
+- Fetching web pages.
+- Planning and keeping a task list during a long turn.
+- Writing a giggle skill from a spec skill: the lifecycle above, written as a
+  skill for coding agents.
+
+## Open questions
+
+- How is a giggle skill checked against its spec? For example, shared
+  scenarios stored with the spec, run against both the spec skill (with a
+  model) and the giggle skill, with their results compared.
+- Should spec drift be a warning or an error by default, and how should a
+  giggle skill be marked as checked against a new spec hash?
+- What exactly goes into the spec hash: all spec files, or only `SKILL.md`
+  and `scripts/`?
+- How are giggle skills named in the sidecar: by version (`v1`, `v2`), by a
+  description, or both?
+- How does a giggle skill declare which version of the harness interface it
+  needs, and what happens when that interface changes?
+- Should scripts in spec skills run in a sandbox?
+- Which core skills ship first?
