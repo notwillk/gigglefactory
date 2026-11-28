@@ -11,12 +11,16 @@ Run checks with `make check <level>`:
 
 | Command | When to run it | What it adds |
 | --- | --- | --- |
-| `make check quick` | While editing. Fast checks only, such as formatters. | `format` (`cargo fmt --check`) on the Rust crates |
-| `make check pre-commit` | Before committing, or before calling work done. | `lint` (clippy) and `build` on the Rust crates, `proxyagent:build` |
+| `make check quick` | While editing. Fast checks only, such as formatters. | `root:format` (`cargo fmt --all --check`) |
+| `make check pre-commit` | Before committing, or before calling work done. | `root:lint` (clippy), `root:test`, `root:build`, `proxyagent:build` |
 | `make check review` | On a pull request (CI). | `proxyagent:e2e` |
 | `make check pre-merge` | In the merge queue. | Nothing yet |
 
 Each level includes every level above it, so `pre-merge` runs everything.
+
+Rust tasks run once for the whole Cargo workspace from the `root` moon project
+([moon.yml](moon.yml)), following moonrepo's Rust guidance; per-crate tasks would
+contend for cargo's build lock.
 
 The Makefile only picks the level; the checks are moon tasks. `make check
 <level>` runs `moon run :check-<level>`, and the `check-*` tasks are defined in

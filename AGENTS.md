@@ -13,6 +13,8 @@ host's tools.
   [.devcontainer/AGENTS.md](.devcontainer/AGENTS.md) first. Tools are
   installed by Rulesy rules, not by the image or by extra Dev Container
   features.
-- **Checking your work:** run `make check quick` while editing and
-  `make check pre-commit` before you commit or say the work is done. The
-  levels, and how to add a check, are in [README.md](README.md#checks).
+- **Checking your work:** run `make check quick` as often as you like while
+  editing, and `make check pre-commit` before every commit. `review` and
+  `pre-merge` belong to pull requests and the merge queue; run them only when
+  you want their extra coverage. The levels, and how to add a check, are in
+  [README.md](README.md#checks).

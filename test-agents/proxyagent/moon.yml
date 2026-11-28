@@ -2,16 +2,11 @@ tasks:
   # Compile this agent project into bin/proxyagent.
   build:
     command: "cargo run --quiet -p gigglefactory -- build ."
-    deps:
-      - "gigglefactory:build"
     options:
       cache: false
-  # Hermetic end-to-end test against mock-inference.
+  # Hermetic end-to-end test against mock-inference (builds what it needs).
   e2e:
     command: "bash e2e.sh"
-    deps:
-      - "gigglefactory:build"
-      - "mock-inference:build"
     options:
       cache: false
 
