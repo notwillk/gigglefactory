@@ -1,0 +1,25 @@
+# Check levels, inherited by every project. `make check <level>` runs
+# `moon run :check-<level>`. Each level depends on the one below it, so
+# check-pre-merge runs everything.
+#
+# To add a check, define it as a task (here, or in a project's moon.yml) and
+# add it to the `deps` of the lowest level that should run it.
+tasks:
+  check-quick:
+    command: noop
+    description: Fast checks to run while editing (e.g. formatters).
+
+  check-pre-commit:
+    command: noop
+    description: Checks to run before committing or calling work done.
+    deps: ["~:check-quick"]
+
+  check-review:
+    command: noop
+    description: Checks run on a pull request.
+    deps: ["~:check-pre-commit"]
+
+  check-pre-merge:
+    command: noop
+    description: Checks run in the merge queue.
+    deps: ["~:check-review"]
