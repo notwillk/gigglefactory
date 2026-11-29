@@ -290,8 +290,15 @@ None of [plugins.md](design/plugins.md) is built yet.
 - Each new capability arrives with a **test agent** under `test-agents/` and a
   hermetic `e2e.sh` against mock-inference. Extend the mock rather than call
   real endpoints.
-- The test agent's `moon.yml` puts `build` in `check-pre-commit` and `e2e` in
-  `check-review`, and `e2e` depends on `build`, because both write `bin/`.
+- A test agent is a directory with `giggleagent.toml`, an `e2e.sh` that
+  sources [`../e2e-lib.sh`](../test-agents/e2e-lib.sh) (temp dir, cleanup,
+  `fail`/`pass`, `start_mock`, `post`, `upstream_requests`, `cli`, and the
+  binaries), and a `moon.yml` with only `tags: ["test-agent"]`, plus its line
+  in `.moon/workspace.yml`. The tag inherits `build` (in `check-pre-commit`)
+  and `e2e` (in `check-review`, depending on `build` and `root:build`) from
+  [.moon/tasks/test-agent.yml](../.moon/tasks/test-agent.yml).
+- Run an e2e through moon (`moon run <agent>:e2e`), which builds first; the
+  script itself doesn't build.
 - Name things after their pi counterparts and note any difference in the
   table above.
 
@@ -324,3 +331,4 @@ None of [plugins.md](design/plugins.md) is built yet.
 | #11 | The CLI adapter becomes `agent -m "message"` (send, wait, print), with no `run` or `chat` |
 | #12 | Giggle skills: `GiggleSkill`, the sidecar `giggle.toml`, spec hash, `check` and `spec-hash`, giggleskillagent |
 | #13 | The `proxy` runtime is gone: proxyagent is an ordinary giggleagent with no instructions or skills; `instructions` is optional |
+| #14 | Test-agent scaffolding: shared `test-agents/e2e-lib.sh` and `.moon/tasks/test-agent.yml` (by tag); e2e scripts no longer build |

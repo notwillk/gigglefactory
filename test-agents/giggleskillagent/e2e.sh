@@ -5,67 +5,9 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(cd "$here/../.." && pwd)
-work=$(mktemp -d)
-pids=()
+source "$here/../e2e-lib.sh"
 
-cleanup() {
-  for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
-  wait 2>/dev/null || true
-  rm -rf -- "$work"
-}
-trap cleanup EXIT
-
-fail() {
-  echo "FAIL: $*" >&2
-  for log in "$work"/*.log "$work"/*.out "$work"/*.err; do
-    [ -e "$log" ] || continue
-    echo "--- $(basename "$log")" >&2
-    cat "$log" >&2
-  done
-  exit 1
-}
-pass() { echo "ok - $*"; }
-
-# Prints the base URL from a server's "listening on http://..." log line.
-wait_for_url() {
-  local log=$1
-  for _ in $(seq 100); do
-    if url=$(grep -oE 'listening on http://[0-9.]+:[0-9]+' "$log" 2>/dev/null | head -n1) && [ -n "$url" ]; then
-      echo "${url#listening on }"
-      return 0
-    fi
-    sleep 0.1
-  done
-  fail "server did not start: $(basename "$log")"
-}
-
-# cli <name> <stdin-file> [args...]: run the agent with the mock as upstream;
-# stdout -> $work/<name>.out, stderr -> $work/<name>.err, exit code echoed.
-cli() {
-  local name=$1 input=$2
-  shift 2
-  set +e
-  INFERENCE_BASE_URL="$mock_url/v1" INFERENCE_API_KEY=${KEY:-key-a} INFERENCE_MODEL=upstream-model \
-    "$agent" "$@" <"$input" >"$work/$name.out" 2>"$work/$name.err"
-  local code=$?
-  set -e
-  echo "$code"
-}
-
-last_upstream() {
-  curl -sS -H 'Authorization: Bearer key-a' "$mock_url/_mock/requests" | jq '.[-1]'
-}
-
-echo "# building"
-cargo build --quiet --manifest-path "$root/Cargo.toml" -p gigglefactory -p mock-inference
-factory="$root/target/debug/gigglefactory"
-agent=$("$factory" build "$here")
-mock="$root/target/debug/mock-inference"
-
-"$mock" --listen 127.0.0.1:0 --keys key-a >"$work/mock.log" 2>&1 &
-pids+=($!)
-mock_url=$(wait_for_url "$work/mock.log")
+start_mock key-a
 
 skill_dir="$here/skills/word-stats"
 : >"$work/empty"
