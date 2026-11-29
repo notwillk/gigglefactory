@@ -20,7 +20,7 @@ The manifest describes the agent:
 
 | Part | What it says |
 |---|---|
-| Agent | The agent's name (which becomes the binary's name and the name in `/v1/models`), its instructions file, and `client_system_prompt` (`append`, `replace` or `ignore`: how a client's own system messages combine with the instructions). |
+| Agent | The agent's name (which becomes the binary's name and the name in `/v1/models`), its optional instructions file (without one the agent has no system prompt of its own), and `client_system_prompt` (`append`, `replace` or `ignore`: how a client's own system messages combine with the instructions). |
 | Skills | Which skills to include: project skills or other skills by path (core skills by name later). An entry is a path, or `{ path, giggle }` choosing a giggle skill from the skill's `giggle.toml`, or `"spec"`; without a choice the sidecar's default is used. See [skills.md](skills.md#giggle-skills-the-format-decided). |
 | Model | Default limits. Endpoints, keys and the model id are not included; they are run-time settings (`INFERENCE_BASE_URL`, `INFERENCE_API_KEY`, `INFERENCE_MODEL`). |
 | Plugins | Which plugins to include, in order. |

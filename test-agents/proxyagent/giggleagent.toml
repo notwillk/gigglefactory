@@ -1,4 +1,6 @@
 # Agent project manifest for gigglefactory (spike format).
+#
+# The smallest giggleagent: no instructions, no skills, the default UX
+# (openai). Each request is one model call, passed through the loop.
 [agent]
 name = "proxyagent"
-runtime = "proxy"

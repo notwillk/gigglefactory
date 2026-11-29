@@ -1,11 +1,10 @@
 //! gigglefactory: compiles an agent project into a giggleagent binary.
 //!
-//! Two runtimes so far:
-//! - `agent` (default): the layered runtime (giggle-inference, giggle-core,
-//!   giggle-harness, and the UX adapters in `ux`), with the project's
-//!   instructions as the system prompt and its static skills embedded
-//!   (giggle-embed): each as its spec, or with a giggle skill compiled in.
-//! - `proxy`: the original spike, a raw OpenAI-spec proxy.
+//! Every giggleagent is the layered runtime (giggle-inference, giggle-core,
+//! giggle-harness, and the UX adapters in `ux`), with the project's
+//! instructions (if any) as the system prompt and its static skills embedded
+//! (giggle-embed): each as its spec, or with a giggle skill compiled in. An
+//! agent with neither passes each message to the model: one turn.
 
 mod skills;
 
@@ -18,8 +17,6 @@ use std::{
     process::Command,
 };
 
-const PROXY_CARGO: &str = include_str!("../templates/proxy/Cargo.toml.tmpl");
-const PROXY_MAIN: &str = include_str!("../templates/proxy/main.rs.tmpl");
 const AGENT_CARGO: &str = include_str!("../templates/agent/Cargo.toml.tmpl");
 const AGENT_MAIN: &str = include_str!("../templates/agent/main.rs.tmpl");
 
@@ -71,9 +68,8 @@ struct Manifest {
 #[serde(deny_unknown_fields)]
 struct AgentSection {
     name: String,
-    #[serde(default)]
-    runtime: Runtime,
-    /// Path to the system prompt, relative to the project (runtime = agent).
+    /// Path to the system prompt, relative to the project. Without it the
+    /// agent has no system prompt of its own.
     instructions: Option<PathBuf>,
     /// How a client's own system messages combine with the instructions.
     client_system_prompt: Option<ClientSystemPrompt>,
@@ -117,14 +113,6 @@ const UX_ADAPTERS: &[UxAdapter] = &[
 
 /// The default for `max_turns` when the manifest leaves it out.
 const DEFAULT_MAX_TURNS: u32 = 16;
-
-#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-enum Runtime {
-    #[default]
-    Agent,
-    Proxy,
-}
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -178,10 +166,7 @@ fn generate(project: &Path) -> Result<Generated> {
         toml::from_str(&text).with_context(|| format!("parsing {}", manifest_path.display()))?;
     let agent = manifest.agent;
     validate_name(&agent.name)?;
-    match agent.runtime {
-        Runtime::Proxy => generate_proxy(&agent),
-        Runtime::Agent => generate_agent(project, &agent),
-    }
+    generate_agent(project, &agent)
 }
 
 fn build(project: &Path, release: bool) -> Result<()> {
@@ -224,33 +209,7 @@ fn build(project: &Path, release: bool) -> Result<()> {
     Ok(())
 }
 
-fn generate_proxy(agent: &AgentSection) -> Result<Generated> {
-    if agent.instructions.is_some()
-        || agent.client_system_prompt.is_some()
-        || agent.skills.is_some()
-        || agent.max_turns.is_some()
-        || agent.ux.is_some()
-    {
-        bail!(
-            "`instructions`, `client_system_prompt`, `skills`, `max_turns` and `ux` only apply to runtime = \"agent\""
-        );
-    }
-    let fill = |template: &str| template.replace("{{name}}", &agent.name).into_bytes();
-    Ok(Generated {
-        name: agent.name.clone(),
-        files: vec![
-            ("Cargo.toml", fill(PROXY_CARGO)),
-            ("src/main.rs", fill(PROXY_MAIN)),
-        ],
-        summary: vec!["runtime: proxy".into()],
-        warnings: Vec::new(),
-    })
-}
-
 fn generate_agent(project: &Path, agent: &AgentSection) -> Result<Generated> {
-    let Some(instructions) = &agent.instructions else {
-        bail!("runtime = \"agent\" needs `instructions` (a path to the system prompt)");
-    };
     let mode = agent.client_system_prompt.unwrap_or_default();
     if mode != ClientSystemPrompt::Append {
         bail!(
@@ -258,12 +217,17 @@ fn generate_agent(project: &Path, agent: &AgentSection) -> Result<Generated> {
             format!("{mode:?}").to_lowercase()
         );
     }
-    let instructions_path = project.join(instructions);
-    // Read as bytes and embed unmodified.
-    let instructions = fs::read(&instructions_path)
-        .with_context(|| format!("reading {}", instructions_path.display()))?;
-    String::from_utf8(instructions.clone())
-        .with_context(|| format!("{} is not UTF-8", instructions_path.display()))?;
+    // Read as bytes and embed unmodified; empty when there are none.
+    let instructions = match &agent.instructions {
+        Some(path) => {
+            let path = project.join(path);
+            let bytes = fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+            String::from_utf8(bytes.clone())
+                .with_context(|| format!("{} is not UTF-8", path.display()))?;
+            bytes
+        }
+        None => Vec::new(),
+    };
 
     let crates_dir = Path::new(CRATES_DIR)
         .canonicalize()
@@ -299,7 +263,10 @@ fn generate_agent(project: &Path, agent: &AgentSection) -> Result<Generated> {
             .replace("{{ux}}", &ux.items)
             .into_bytes()
     };
-    let mut summary = vec!["runtime: agent".to_string()];
+    let mut summary = vec![match &agent.instructions {
+        Some(path) => format!("instructions: {}", path.display()),
+        None => "instructions: none".to_string(),
+    }];
     summary.extend(resolved.iter().map(skills::ResolvedSkill::summary));
     Ok(Generated {
         name: agent.name.clone(),
