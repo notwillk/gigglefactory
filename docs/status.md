@@ -323,4 +323,4 @@ None of [plugins.md](design/plugins.md) is built yet.
 | #10 | cliagent: `giggle-ux-cli` (first with `run` and `chat` subcommands), several UX adapters per giggleagent (`ux`), `AgentDefinition` moved to the harness |
 | #11 | The CLI adapter becomes `agent -m "message"` (send, wait, print), with no `run` or `chat` |
 | #12 | Giggle skills: `GiggleSkill`, the sidecar `giggle.toml`, spec hash, `check` and `spec-hash`, giggleskillagent |
-| — | The `proxy` runtime is gone: proxyagent is an ordinary giggleagent with no instructions or skills; `instructions` is optional |
+| #13 | The `proxy` runtime is gone: proxyagent is an ordinary giggleagent with no instructions or skills; `instructions` is optional |
