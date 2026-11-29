@@ -331,4 +331,4 @@ None of [plugins.md](design/plugins.md) is built yet.
 | #11 | The CLI adapter becomes `agent -m "message"` (send, wait, print), with no `run` or `chat` |
 | #12 | Giggle skills: `GiggleSkill`, the sidecar `giggle.toml`, spec hash, `check` and `spec-hash`, giggleskillagent |
 | #13 | The `proxy` runtime is gone: proxyagent is an ordinary giggleagent with no instructions or skills; `instructions` is optional |
-| — | Test-agent scaffolding: shared `test-agents/e2e-lib.sh` and `.moon/tasks/test-agent.yml` (by tag); e2e scripts no longer build |
+| #14 | Test-agent scaffolding: shared `test-agents/e2e-lib.sh` and `.moon/tasks/test-agent.yml` (by tag); e2e scripts no longer build |
