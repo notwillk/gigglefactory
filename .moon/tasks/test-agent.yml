@@ -1,0 +1,27 @@
+# Tasks for every test agent: projects tagged `test-agent` in their moon.yml
+# inherit them. A test agent is an agent project (giggleagent.toml) with a
+# hermetic e2e.sh that sources ../e2e-lib.sh.
+inheritedBy:
+  tags: ["test-agent"]
+
+tasks:
+  # Compile this agent project into bin/<name>.
+  build:
+    command: "cargo run --quiet -p gigglefactory -- build ."
+    options:
+      cache: false
+  # Hermetic end-to-end test against mock-inference. It runs the binaries
+  # the builds made: bin/<name> (~:build), and gigglefactory and
+  # mock-inference (root:build). Depending on ~:build also keeps the two from
+  # writing bin/<name> in parallel ("Text file busy").
+  e2e:
+    command: "bash e2e.sh"
+    deps: ["~:build", "root:build"]
+    options:
+      cache: false
+
+  # Check levels (from all.yml); these deps are added to the inherited ones.
+  check-pre-commit:
+    deps: ["~:build"]
+  check-review:
+    deps: ["~:e2e"]

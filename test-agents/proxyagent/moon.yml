@@ -1,21 +1,3 @@
-tasks:
-  # Compile this agent project into bin/proxyagent.
-  build:
-    command: "cargo run --quiet -p gigglefactory -- build ."
-    options:
-      cache: false
-  # Hermetic end-to-end test against mock-inference. It depends on `build`
-  # because both write bin/proxyagent: without the dep, moon runs them in
-  # parallel and e2e can exec a half-written binary ("Text file busy").
-  e2e:
-    command: "bash e2e.sh"
-    deps: ["~:build"]
-    options:
-      cache: false
-
-  # Check levels (inherited from .moon/tasks/all.yml); deps here are added to
-  # the inherited ones.
-  check-pre-commit:
-    deps: ["~:build"]
-  check-review:
-    deps: ["~:e2e"]
+# A test agent: build, e2e and their check levels come from
+# .moon/tasks/test-agent.yml.
+tags: ["test-agent"]

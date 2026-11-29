@@ -5,40 +5,7 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(cd "$here/../.." && pwd)
-work=$(mktemp -d)
-pids=()
-
-cleanup() {
-  for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
-  wait 2>/dev/null || true
-  rm -rf -- "$work"
-}
-trap cleanup EXIT
-
-fail() {
-  echo "FAIL: $*" >&2
-  for log in "$work"/*.log; do
-    [ -e "$log" ] || continue
-    echo "--- $(basename "$log")" >&2
-    cat "$log" >&2
-  done
-  exit 1
-}
-pass() { echo "ok - $*"; }
-
-# Prints the base URL from a server's "listening on http://..." log line.
-wait_for_url() {
-  local log=$1
-  for _ in $(seq 100); do
-    if url=$(grep -oE 'listening on http://[0-9.]+:[0-9]+' "$log" 2>/dev/null | head -n1) && [ -n "$url" ]; then
-      echo "${url#listening on }"
-      return 0
-    fi
-    sleep 0.1
-  done
-  fail "server did not start: $(basename "$log")"
-}
+source "$here/../e2e-lib.sh"
 
 # start_agent <name> <api-key>: starts a promptagent; sets $agent_url.
 start_agent() {
@@ -48,25 +15,7 @@ start_agent() {
   agent_url=$(wait_for_url "$work/$1.log")
 }
 
-# post <url> <json>: POST JSON; body in $work/body, status echoed.
-post() {
-  curl -sS -o "$work/body" -w '%{http_code}' -H 'Content-Type: application/json' -d "$2" "$1"
-}
-
-# The most recent request body mock-inference received.
-last_upstream() {
-  curl -sS -H 'Authorization: Bearer key-a' "$mock_url/_mock/requests" | jq '.[-1]'
-}
-
-echo "# building"
-cargo build --quiet --manifest-path "$root/Cargo.toml" -p gigglefactory -p mock-inference
-factory="$root/target/debug/gigglefactory"
-agent=$("$factory" build "$here")
-mock="$root/target/debug/mock-inference"
-
-"$mock" --listen 127.0.0.1:0 --keys key-a >"$work/mock.log" 2>&1 &
-pids+=($!)
-mock_url=$(wait_for_url "$work/mock.log")
+start_mock key-a
 
 start_agent agent "key-a"
 url=$agent_url

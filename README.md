@@ -30,7 +30,10 @@ Each level is a no-op that depends on the level below it.
 To add a check, define it as a moon task (in `.moon/tasks/all.yml` or in a
 project's `moon.yml`), then add it to the `deps` of the lowest level that
 should run it. In a project's `moon.yml`, listing `deps` under a `check-*`
-task adds them to the inherited ones, as the existing projects do. A
+task adds them to the inherited ones, as the existing projects do. Test
+agents get their `build` and `e2e` checks from
+[.moon/tasks/test-agent.yml](.moon/tasks/test-agent.yml), inherited through
+the `test-agent` tag. A
 formatter belongs in `check-quick`; a slow integration suite belongs in
 `check-review` or `check-pre-merge`.
 
