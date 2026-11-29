@@ -13,13 +13,13 @@ layer and `pi-agent-core` for the agent loop. See
 
 ## Test agents
 
-| Agent | Runtime | What it proves | Test |
-|---|---|---|---|
-| [proxyagent](../test-agents/proxyagent/) | `proxy` | The compiler can turn an agent project into a binary. It forwards `/v1/*` byte-for-byte to the upstream. | `moon run proxyagent:e2e` |
-| [promptagent](../test-agents/promptagent/) | `agent` | A baked-in system prompt reaches the model through the real layers: inference client → agent core → UX. | `moon run promptagent:e2e` |
-| [skillagent](../test-agents/skillagent/) | `agent` | A static skill. The catalog goes in the system prompt, the model calls the `skill` tool, the agent core runs it and takes another turn, and the `SKILL.md` body reaches the model as the tool result. Also covers `--max-turns` and the compiler's skill validation. With `ux = ["openai", "cli"]`, the same binary serves when given no arguments and answers `skillagent -m "message"` on the command line. | `moon run skillagent:e2e` |
-| [cliagent](../test-agents/cliagent/) | `agent` | A CLI-only giggleagent (`ux = ["cli"]`) that reuses skillagent's skill. Covers `cliagent -m "message"`, `--message -` (stdin), a message starting with `-`, `serve` being rejected without the openai adapter, usage when there is no message, exit codes, and the compiler's `ux` validation. | `moon run cliagent:e2e` |
-| [giggleskillagent](../test-agents/giggleskillagent/) | `agent` | A **giggle skill**: `word-stats`, whose spec says to run `scripts/stats.sh`, has a Rust giggle skill (`giggle/v1`) compiled in instead. Covers the giggle skill matching the script's output, the model getting the result rather than the markdown, the catalog coming from the spec, `check` (the chosen implementation, `giggle = "spec"`, spec drift warnings, unknown names), and `spec-hash` matching the sidecar. | `moon run giggleskillagent:e2e` |
+| Agent | What it proves | Test |
+|---|---|---|
+| [proxyagent](../test-agents/proxyagent/) | The smallest giggleagent: no instructions, no skills, the default UX. Each request is one pass through the loop, so one model call with no tools and no system prompt of its own (a client's system message reaches the model unmodified). | `moon run proxyagent:e2e` |
+| [promptagent](../test-agents/promptagent/) | A baked-in system prompt reaches the model through the real layers: inference client → agent core → UX. | `moon run promptagent:e2e` |
+| [skillagent](../test-agents/skillagent/) | A static skill. The catalog goes in the system prompt, the model calls the `skill` tool, the agent core runs it and takes another turn, and the `SKILL.md` body reaches the model as the tool result. Also covers `--max-turns` and the compiler's skill validation. With `ux = ["openai", "cli"]`, the same binary serves when given no arguments and answers `skillagent -m "message"` on the command line. | `moon run skillagent:e2e` |
+| [cliagent](../test-agents/cliagent/) | A CLI-only giggleagent (`ux = ["cli"]`) that reuses skillagent's skill. Covers `cliagent -m "message"`, `--message -` (stdin), a message starting with `-`, `serve` being rejected without the openai adapter, usage when there is no message, exit codes, and the compiler's `ux` validation. | `moon run cliagent:e2e` |
+| [giggleskillagent](../test-agents/giggleskillagent/) | A **giggle skill**: `word-stats`, whose spec says to run `scripts/stats.sh`, has a Rust giggle skill (`giggle/v1`) compiled in instead. Covers the giggle skill matching the script's output, the model getting the result rather than the markdown, the catalog coming from the spec, `check` (the chosen implementation, `giggle = "spec"`, spec drift warnings, unknown names), and `spec-hash` matching the sidecar. | `moon run giggleskillagent:e2e` |
 
 All five run hermetically against
 [mock-inference](../mock-services/mock-inference/src/main.rs), a fake
@@ -212,8 +212,8 @@ Built:
   `cargo build`, and copies the binary to `<project>/bin/<name>`.
 - **Manifest fields:**
   - `[agent] name`;
-  - `runtime = "agent" | "proxy"` (default `agent`);
-  - `instructions` (required for `agent`);
+  - `instructions` (optional: without it the agent has no system prompt
+    of its own);
   - `client_system_prompt` (only `append` is accepted);
   - `skills = [...]`: static skills, as a directory relative to the project
     or as `{ path, giggle }`. `giggle` names a giggle skill from the skill's
@@ -239,8 +239,8 @@ Built:
   prints a skill's spec hash.
 - **The generated giggleagent accepts `--max-turns <n>`,** which overrides
   the manifest's default.
-- **Templates,** in [templates/agent/](../crates/gigglefactory/templates/agent/)
-  and [templates/proxy/](../crates/gigglefactory/templates/proxy/). The
+- **One template,** in [templates/agent/](../crates/gigglefactory/templates/agent/),
+  for every giggleagent (there is no special proxy runtime). The
   generated `Cargo.toml` has an empty `[workspace]` table, so it stays
   outside the repo's workspace.
 
@@ -323,3 +323,4 @@ None of [plugins.md](design/plugins.md) is built yet.
 | #10 | cliagent: `giggle-ux-cli` (first with `run` and `chat` subcommands), several UX adapters per giggleagent (`ux`), `AgentDefinition` moved to the harness |
 | #11 | The CLI adapter becomes `agent -m "message"` (send, wait, print), with no `run` or `chat` |
 | #12 | Giggle skills: `GiggleSkill`, the sidecar `giggle.toml`, spec hash, `check` and `spec-hash`, giggleskillagent |
+| — | The `proxy` runtime is gone: proxyagent is an ordinary giggleagent with no instructions or skills; `instructions` is optional |

@@ -1,7 +1,6 @@
 # Agent project manifest for gigglefactory (spike format).
 [agent]
 name = "promptagent"
-runtime = "agent"
 # The system prompt, embedded unmodified at build time.
 instructions = "instructions.md"
 # How a client's own system/developer messages combine with the instructions:

@@ -1,7 +1,6 @@
 # Agent project manifest for gigglefactory (spike format).
 [agent]
 name = "cliagent"
-runtime = "agent"
 instructions = "instructions.md"
 # Reuses skillagent's static skill rather than copying it.
 skills = ["../skillagent/skills/pirate-voice"]

@@ -242,6 +242,11 @@ impl AgentDefinition {
     pub fn system_prompt_for(&self, client_system: &[String]) -> String {
         match self.client_system_prompt {
             ClientSystemPrompt::Append if client_system.is_empty() => self.system_prompt.clone(),
+            // No prompt of its own (e.g. no instructions or skills): the
+            // client's system text alone.
+            ClientSystemPrompt::Append if self.system_prompt.trim().is_empty() => {
+                client_system.join("\n\n")
+            }
             ClientSystemPrompt::Append => format!(
                 "{}\n\n{}",
                 self.system_prompt.trim_end(),
@@ -429,6 +434,13 @@ mod tests {
             definition("Be brief.\n").system_prompt_for(&client),
             "Be brief.\n\nUse French.\n\nNo emoji."
         );
+    }
+
+    #[test]
+    fn client_system_text_alone_when_agent_has_no_prompt() {
+        let client = ["Use French.".to_string()];
+        assert_eq!(definition("").system_prompt_for(&client), "Use French.");
+        assert_eq!(definition("").system_prompt_for(&[]), "");
     }
 
     #[test]

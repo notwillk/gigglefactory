@@ -1,7 +1,6 @@
 # Agent project manifest for gigglefactory (spike format).
 [agent]
 name = "giggleskillagent"
-runtime = "agent"
 instructions = "instructions.md"
 # word-stats has a giggle skill (see its giggle.toml); the sidecar's default,
 # v1, replaces the markdown. Use `giggle = "spec"` to compile the markdown in.
