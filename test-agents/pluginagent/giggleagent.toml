@@ -4,6 +4,10 @@ name = "pluginagent"
 # The pirate-voice skill crate (skills/pirate-voice), shared by test agents.
 skills = [{ library = "pirate-voice" }]
 ux = ["cli"]
-# Core plugins, in order. audit-log needs AUDIT_LOG_PATH; tool-policy reads
-# an optional TOOL_POLICY_DENY (comma-separated tool names).
-plugins = ["audit-log", "tool-policy"]
+# Plugins, in order: a plugin crate by path (audit-log, which needs
+# AUDIT_LOG_PATH), and an inline plugin, a Rust file in this project
+# (tool-policy, which reads an optional TOOL_POLICY_DENY).
+plugins = [
+  { path = "../../plugins/audit-log" },
+  { file = "plugins/tool_policy.rs" },
+]

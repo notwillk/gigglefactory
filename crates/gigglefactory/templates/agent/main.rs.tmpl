@@ -28,6 +28,8 @@ fn skills() -> Vec<giggle_harness::StaticSkill> {
 {{skill_constructors}}    ]
 }
 
+// Inline plugins: Rust files in the agent project, by absolute path.
+{{plugin_modules}}
 /// The manifest's plugins, in order. Each reads its own environment
 /// variables; one that can't start stops the giggleagent (exit 2).
 fn plugins() -> PluginChain {

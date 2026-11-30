@@ -1,11 +1,11 @@
-//! Crates the repository ships by name: core plugins (`plugins/<name>`) and
-//! skill crates (`skills/<name>`). Each directory holds one crate.
+//! Crates found by directory: skill crates (`skills/<name>`, by name) and
+//! plugin crates (by path from the manifest).
 
 use anyhow::{Context, Result, bail};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// A crate found by name.
+/// A crate found by name or path.
 pub struct CoreCrate {
     /// The name the manifest uses (the directory's name).
     pub name: String,
@@ -46,6 +46,24 @@ pub fn find(dir: &Path, name: &str, kind: &str) -> Result<CoreCrate> {
             available(dir).join(", ")
         );
     }
+    at(&crate_dir)
+}
+
+/// The crate in `crate_dir` (which must hold a Cargo.toml); its name is the
+/// directory's name.
+pub fn at(crate_dir: &Path) -> Result<CoreCrate> {
+    let cargo_toml = crate_dir.join("Cargo.toml");
+    if !cargo_toml.is_file() {
+        bail!("{} has no Cargo.toml", crate_dir.display());
+    }
+    let crate_dir = crate_dir
+        .canonicalize()
+        .with_context(|| format!("locating {}", crate_dir.display()))?;
+    let name = crate_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .with_context(|| format!("{} has no usable name", crate_dir.display()))?
+        .to_string();
     let manifest: toml::Table = toml::from_str(
         &fs::read_to_string(&cargo_toml)
             .with_context(|| format!("reading {}", cargo_toml.display()))?,
@@ -58,11 +76,9 @@ pub fn find(dir: &Path, name: &str, kind: &str) -> Result<CoreCrate> {
         .with_context(|| format!("{} has no [package] name", cargo_toml.display()))?
         .to_string();
     Ok(CoreCrate {
-        name: name.to_string(),
+        name,
         crate_name,
-        crate_dir: crate_dir
-            .canonicalize()
-            .with_context(|| format!("locating {}", crate_dir.display()))?,
+        crate_dir,
     })
 }
 

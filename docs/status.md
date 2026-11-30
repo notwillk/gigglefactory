@@ -20,7 +20,7 @@ layer and `pi-agent-core` for the agent loop. See
 | [skillagent](../test-agents/skillagent/) | A static skill. The catalog goes in the system prompt, the model calls the `skill` tool, the agent core runs it and takes another turn, and the `SKILL.md` body reaches the model as the tool result. Also covers `--max-turns` and the compiler's skill validation. With `ux = ["openai", "cli"]`, the same binary serves when given no arguments and answers `skillagent -m "message"` on the command line. | `moon run skillagent:e2e` |
 | [cliagent](../test-agents/cliagent/) | A CLI-only giggleagent (`ux = ["cli"]`) that includes the pirate-voice [skill crate](../skills/pirate-voice/) (`skills = [{ library = "pirate-voice" }]`). Covers `cliagent -m "message"`, `--message -` (stdin), a message starting with `-`, `serve` being rejected without the openai adapter, usage when there is no message, exit codes, and the compiler's `ux` validation. | `moon run cliagent:e2e` |
 | [giggleskillagent](../test-agents/giggleskillagent/) | A **giggle skill**: `word-stats`, whose spec says to run `scripts/stats.sh`, has a Rust giggle skill (`giggle/v1`) compiled in instead. Covers the giggle skill matching the script's output, the model getting the result rather than the markdown, the catalog coming from the spec, `check` (the chosen implementation, `giggle = "spec"`, spec drift warnings, unknown names), and `spec-hash` matching the sidecar. | `moon run giggleskillagent:e2e` |
-| [pluginagent](../test-agents/pluginagent/) | **Plugins**: the core plugins `audit-log` (every agent event as JSONL in `AUDIT_LOG_PATH`) and `tool-policy` (blocks the tools in `TOOL_POLICY_DENY`), compiled in through `plugins = [...]`, with the pirate-voice skill crate for a tool to call. Covers the full ordered event log, a blocked call reaching the model as an error result while audit-log still records it, a plugin that can't start stopping the agent (exit 2), and the compiler rejecting unknown and duplicate plugins. | `moon run pluginagent:e2e` |
+| [pluginagent](../test-agents/pluginagent/) | **Plugins**, one of each form: `audit-log`, a plugin crate by path (every agent event as JSONL in `AUDIT_LOG_PATH`), and `tool-policy`, an inline plugin in [plugins/tool_policy.rs](../test-agents/pluginagent/plugins/tool_policy.rs) (blocks the tools in `TOOL_POLICY_DENY`), with the pirate-voice skill crate for a tool to call. Covers the full ordered event log, a blocked call reaching the model as an error result while audit-log still records it, a plugin that can't start stopping the agent (exit 2), and the compiler rejecting bad `plugins` entries. | `moon run pluginagent:e2e` |
 
 All six run hermetically against
 [mock-inference](../mock-services/mock-inference/src/main.rs), a fake
@@ -243,9 +243,11 @@ Built:
   - `ux = ["openai", "cli"]`: the UX adapters to compile in, in order
     (default `["openai"]`). Unknown or duplicate adapters, and overlapping
     subcommands, are rejected;
-  - `plugins = ["audit-log", "tool-policy"]`: core plugins, in order. Each
-    name is a crate under [plugins/](../plugins/); unknown and duplicate
-    names are rejected.
+  - `plugins = [...]`, in order: a plugin crate by path
+    (`{ path = "../../plugins/audit-log" }`) or an inline `.rs` file in the
+    project (`{ file = "plugins/tool_policy.rs" }`), compiled in as a module
+    by absolute path. Bare names, both or neither key, a missing crate or
+    file, and duplicates are rejected.
 - **Static skills:** for each skill directory, the compiler:
   - validates `SKILL.md` with the harness's parser, and checks that the name
     matches the directory and isn't a duplicate;
@@ -302,42 +304,50 @@ Built:
   file under `spec/` is embedded. cliagent and pluginagent include it with
   `{ library = "pirate-voice" }`; skillagent keeps its own local copy, to
   keep testing a project-local spec skill.
-- **The compiler** resolves library entries next to the core plugins (a
-  shared `core_crates` lookup), validates `spec/SKILL.md`, and calls the
-  crate's `skill()`. See [skills.md](design/skills.md#skill-crates-decided).
+- **The compiler** resolves library entries under the repository's
+  `skills/` (the `core_crates` lookup), validates `spec/SKILL.md`, and calls
+  the crate's `skill()`. See [skills.md](design/skills.md#skill-crates-decided).
 
 Not yet: a skill crate with a giggle skill, and core skills shipped this
-way. Spike shortcut: like core plugins, skill crates are found next to the
-compiler's own source and depend on `giggle-harness` by relative path.
+way. Spike shortcut: skill crates are found next to the compiler's own
+source and depend on `giggle-harness` by relative path.
 
-### Plugins: [plugins/](../plugins/) (first two)
+### Plugins: crates and inline files (first two)
 
 Built:
 - **The contract** ([plugins.md](design/plugins.md#how-plugins-work-decided)):
-  a plugin crate depends on `giggle-harness`, implements `Plugin`, and
-  exports `plugin() -> Result<Arc<dyn Plugin>, String>`, reading its own
-  environment variables. An `Err` stops the giggleagent at startup with exit
-  2 (`<agent>: plugin <name>: <message>`).
-- **[audit-log](../plugins/audit-log/src/lib.rs):** appends every agent event
-  (except `message_update` deltas) to `AUDIT_LOG_PATH` as JSON lines.
-- **[tool-policy](../plugins/tool-policy/src/lib.rs):** blocks the tools
-  named in `TOOL_POLICY_DENY` (comma-separated), with the reason
+  a plugin implements `Plugin` and exports
+  `plugin() -> Result<Arc<dyn Plugin>, String>`, reading its own environment
+  variables. An `Err` stops the giggleagent at startup with exit 2
+  (`<agent>: plugin <name>: <message>`).
+- **Two forms:** a plugin crate, included by path, and an inline plugin, a
+  `.rs` file in the agent project compiled in as a module.
+- **[audit-log](../plugins/audit-log/src/lib.rs)** (a plugin crate):
+  appends every agent event (except `message_update` deltas) to
+  `AUDIT_LOG_PATH` as JSON lines.
+- **[tool-policy](../test-agents/pluginagent/plugins/tool_policy.rs)**
+  (pluginagent's inline plugin): blocks the tools named in
+  `TOOL_POLICY_DENY` (comma-separated), with the reason
   `` `<tool>` is denied by tool-policy ``.
 
 Not yet:
 - **Structured tracing** (the `tracing` crate in place of `eprintln!`), and
   an OTLP/Logfire export plugin with a mock collector.
 - **Manifest defaults** for plugin settings (environment variables only for
-  now), and **project-local plugins** by path (only core plugins by name).
+  now).
 - **Runtime failures inside a plugin.** Hooks can't fail: a plugin handles
   its own errors (audit-log reports a failed write on stderr and carries
   on).
 - **Plugins adding tools,** and the other ideas under
   [Possible plugins](design/plugins.md#possible-plugins).
 
-Spike shortcuts: core plugins are found next to the compiler's own source
-(`plugins/` in this repository), and their crates depend on
-`giggle-harness` by relative path, like giggle skills.
+Spike shortcuts:
+- Plugin crates in this repository depend on `giggle-harness` by relative
+  path, like giggle skills, and a crate path is used as given (no published
+  or versioned plugins).
+- An inline plugin file isn't covered by the workspace's fmt, clippy and
+  test tasks: it's only compiled inside the generated crate, so its own
+  unit tests wouldn't run (tool-policy's moved to the e2e).
 
 ## Following pi
 
@@ -401,3 +411,4 @@ Spike shortcuts: core plugins are found next to the compiler's own source
 | #14 | Test-agent scaffolding: shared `test-agents/e2e-lib.sh` and `.moon/tasks/test-agent.yml` (by tag); e2e scripts no longer build |
 | #15 | Plugins: pi-style hooks in the agent core (`AgentHooks`), `Plugin`/`PluginChain` and `AgentDefinition::run` in the harness, `plugins = [...]`, the audit-log and tool-policy plugins, pluginagent |
 | #16 | Skill crates: `skills/pirate-voice` (one skill per crate), `{ library = "..." }` skills entries, cliagent and pluginagent use it |
+| — | Plugins by path (`{ path }`, a crate anywhere) or inline (`{ file }`, a `.rs` file in the project); tool-policy moves inline into pluginagent |

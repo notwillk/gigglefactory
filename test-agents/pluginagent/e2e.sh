@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Hermetic end-to-end test: pluginagent compiles in the core plugins
-# audit-log (observes every agent event, as JSONL) and tool-policy (blocks
+# Hermetic end-to-end test: pluginagent compiles in two plugins, one of each
+# form: audit-log, a plugin crate by path (observes every agent event, as
+# JSONL), and tool-policy, an inline plugin in plugins/tool_policy.rs (blocks
 # denied tools). Checked against mock-inference, which calls the `skill`
 # tool. No network or real credentials.
 set -euo pipefail
@@ -20,8 +21,9 @@ types() { jq -r '.type' "$1"; }
 echo "# checks"
 
 "$factory" check "$here" >"$work/check.out" || fail "check: $(cat "$work/check.out")"
-grep -qx 'plugins: audit-log, tool-policy' "$work/check.out" || fail "check summary: $(cat "$work/check.out")"
-pass "check lists the plugins in manifest order"
+grep -qx 'plugins: audit-log (crate giggle-plugin-audit-log), tool_policy (file plugins/tool_policy.rs)' \
+  "$work/check.out" || fail "check summary: $(cat "$work/check.out")"
+pass "check lists the plugins in manifest order: a crate by path, then an inline file"
 
 export AUDIT_LOG_PATH="$work/allowed.jsonl"
 code=$(cli allowed "$work/empty" -m "talk like a pirate")
@@ -72,17 +74,22 @@ code=$(cli nolog "$work/empty" -m "hi")
   || fail "missing AUDIT_LOG_PATH: exit $code, stderr $(cat "$work/nolog.err")"
 pass "a plugin that can't start stops the agent (exit 2) with a clear message"
 
-for plugins in '["nope"]' '["audit-log", "audit-log"]'; do
+# bad_plugins <plugins-toml> <expected-error-regex>: `check` on a temporary
+# project with that `plugins` list must fail with that error.
+bad_plugins() {
   rm -rf "$work/project"
   mkdir "$work/project"
-  sed "s|^plugins = .*|plugins = $plugins|; s|^skills = .*||" "$here/giggleagent.toml" >"$work/project/giggleagent.toml"
+  printf '[agent]\nname = "bad"\nplugins = %s\n' "$1" >"$work/project/giggleagent.toml"
   set +e
   "$factory" check "$work/project" >"$work/plugins.out" 2>&1
-  code=$?
+  local code=$?
   set -e
-  [ "$code" != 0 ] && grep -qE 'no plugin `nope` \(available: audit-log, tool-policy\)|listed more than once' "$work/plugins.out" \
-    || fail "plugins = $plugins: exit $code, $(cat "$work/plugins.out")"
-done
-pass "the compiler rejects an unknown plugin and a duplicate"
+  [ "$code" != 0 ] && grep -qE "$2" "$work/plugins.out" || fail "plugins = $1: exit $code, $(cat "$work/plugins.out")"
+}
+bad_plugins '[{ path = "nope" }]' 'has no Cargo.toml'
+bad_plugins '[{ file = "plugins/missing.rs" }]' 'not found'
+bad_plugins '["audit-log"]' 'not a name'
+bad_plugins "[{ path = \"$root/plugins/audit-log\" }, { path = \"$root/plugins/audit-log\" }]" 'more than once'
+pass "the compiler rejects a path with no crate, a missing file, a bare name, and a duplicate"
 
 echo "# all checks passed"
