@@ -411,4 +411,4 @@ Spike shortcuts:
 | #14 | Test-agent scaffolding: shared `test-agents/e2e-lib.sh` and `.moon/tasks/test-agent.yml` (by tag); e2e scripts no longer build |
 | #15 | Plugins: pi-style hooks in the agent core (`AgentHooks`), `Plugin`/`PluginChain` and `AgentDefinition::run` in the harness, `plugins = [...]`, the audit-log and tool-policy plugins, pluginagent |
 | #16 | Skill crates: `skills/pirate-voice` (one skill per crate), `{ library = "..." }` skills entries, cliagent and pluginagent use it |
-| — | Plugins by path (`{ path }`, a crate anywhere) or inline (`{ file }`, a `.rs` file in the project); tool-policy moves inline into pluginagent |
+| #17 | Plugins by path (`{ path }`, a crate anywhere) or inline (`{ file }`, a `.rs` file in the project); tool-policy moves inline into pluginagent |
