@@ -400,4 +400,4 @@ Spike shortcuts: core plugins are found next to the compiler's own source
 | #13 | The `proxy` runtime is gone: proxyagent is an ordinary giggleagent with no instructions or skills; `instructions` is optional |
 | #14 | Test-agent scaffolding: shared `test-agents/e2e-lib.sh` and `.moon/tasks/test-agent.yml` (by tag); e2e scripts no longer build |
 | #15 | Plugins: pi-style hooks in the agent core (`AgentHooks`), `Plugin`/`PluginChain` and `AgentDefinition::run` in the harness, `plugins = [...]`, the audit-log and tool-policy plugins, pluginagent |
-| — | Skill crates: `skills/pirate-voice` (one skill per crate), `{ library = "..." }` skills entries, cliagent and pluginagent use it |
+| #16 | Skill crates: `skills/pirate-voice` (one skill per crate), `{ library = "..." }` skills entries, cliagent and pluginagent use it |
