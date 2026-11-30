@@ -10,7 +10,7 @@ source "$here/../e2e-lib.sh"
 
 start_mock key-a
 
-skill_md="$root/test-agents/skillagent/skills/pirate-voice/SKILL.md"
+skill_md="$root/skills/pirate-voice/spec/SKILL.md"
 awk 'f >= 2 { print } /^---$/ { f++ }' "$skill_md" | sed '/./,$!d' >"$work/skill-body.md"
 : >"$work/empty"
 

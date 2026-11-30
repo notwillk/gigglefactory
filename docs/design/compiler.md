@@ -21,7 +21,7 @@ The manifest describes the agent:
 | Part | What it says |
 |---|---|
 | Agent | The agent's name (which becomes the binary's name and the name in `/v1/models`), its optional instructions file (without one the agent has no system prompt of its own), and `client_system_prompt` (`append`, `replace` or `ignore`: how a client's own system messages combine with the instructions). |
-| Skills | Which skills to include: project skills or other skills by path (core skills by name later). An entry is a path, or `{ path, giggle }` choosing a giggle skill from the skill's `giggle.toml`, or `"spec"`; without a choice the sidecar's default is used. See [skills.md](skills.md#giggle-skills-the-format-decided). |
+| Skills | Which skills to include: a path to a skill directory, or a [skill crate](skills.md#skill-crates-decided) by name (`{ library = "pirate-voice" }`). A path entry can be `{ path, giggle }`, choosing a giggle skill from the skill's `giggle.toml`, or `"spec"`; without a choice the sidecar's default is used. See [skills.md](skills.md#giggle-skills-the-format-decided). |
 | Model | Default limits. Endpoints, keys and the model id are not included; they are run-time settings (`INFERENCE_BASE_URL`, `INFERENCE_API_KEY`, `INFERENCE_MODEL`). |
 | Plugins | Which plugins to include, in order: `plugins = ["audit-log", "tool-policy"]`, core plugins by name. Their settings are run-time environment variables. See [plugins.md](plugins.md#how-plugins-work-decided). |
 | UX adapters | `ux = ["openai", "cli"]`: which adapters to include, in order. `openai` adds the `serve` subcommand and `cli` adds the top-level `-m` / `--message` option (`agent -m "message"`); with neither given, the first adapter's default runs. The default is `["openai"]`. |

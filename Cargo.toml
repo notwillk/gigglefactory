@@ -5,6 +5,8 @@ members = [
   "mock-services/*",
   # Core plugins.
   "plugins/*",
+  # Skill crates: one skill each.
+  "skills/*",
   # Giggle skill crates in the test agents' skills.
   "test-agents/*/skills/*/giggle/*",
 ]
