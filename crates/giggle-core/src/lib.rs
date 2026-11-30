@@ -76,6 +76,81 @@ pub trait AgentTool: Send + Sync {
     -> BoxFuture<AgentToolResult>;
 }
 
+/// The model request about to be made. pi-agent-core: `PrepareRequestContext`
+/// (subset).
+#[derive(Clone, Debug)]
+pub struct PrepareRequestContext {
+    /// 1 for the run's first model call.
+    pub turn: usize,
+    pub context: Context,
+}
+
+/// A tool call about to run, or that just ran. pi-agent-core:
+/// `BeforeToolCallContext` / `AfterToolCallContext` (subset).
+#[derive(Clone, Debug)]
+pub struct ToolCallContext {
+    pub tool_call_id: String,
+    pub tool_name: String,
+    pub args: Map<String, Value>,
+}
+
+/// pi-agent-core: `BeforeToolCallResult`. With `block`, the tool doesn't
+/// run; its result is an error whose text is `reason` (default "blocked").
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BeforeToolCallResult {
+    pub block: bool,
+    pub reason: Option<String>,
+}
+
+/// pi-agent-core: `AfterToolCallResult` (subset). A partial override: fields
+/// left `None` keep their values; no deep merge.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AfterToolCallResult {
+    pub content: Option<Vec<Content>>,
+    pub is_error: Option<bool>,
+}
+
+impl AfterToolCallResult {
+    /// Apply this override to a result.
+    pub fn apply(self, mut result: AgentToolResult) -> AgentToolResult {
+        if let Some(content) = self.content {
+            result.content = content;
+        }
+        if let Some(is_error) = self.is_error {
+            result.is_error = is_error;
+        }
+        result
+    }
+}
+
+/// Interception points in the loop, modeled on pi-agent-core's
+/// `AgentLoopConfig` callbacks (`prepareRequest`, `beforeToolCall`,
+/// `afterToolCall`). Every method defaults to "no change". The harness
+/// composes its plugins into one implementation.
+pub trait AgentHooks: Send + Sync {
+    /// Before each model call. `Some` replaces the request's context
+    /// (system prompt, messages, tools) for this call only.
+    fn prepare_request(&self, _ctx: PrepareRequestContext) -> BoxFuture<Option<Context>> {
+        Box::pin(async { None })
+    }
+
+    /// After `tool_execution_start` and argument validation, before the tool
+    /// runs. Not called for unknown tools or invalid arguments.
+    fn before_tool_call(&self, _ctx: ToolCallContext) -> BoxFuture<Option<BeforeToolCallResult>> {
+        Box::pin(async { None })
+    }
+
+    /// After a tool ran (not for blocked calls): `Some` overrides parts of
+    /// its result.
+    fn after_tool_call(
+        &self,
+        _ctx: ToolCallContext,
+        _result: AgentToolResult,
+    ) -> BoxFuture<Option<AfterToolCallResult>> {
+        Box::pin(async { None })
+    }
+}
+
 /// What the agent works on. pi-agent-core: `AgentContext`.
 #[derive(Clone, Debug, Default)]
 pub struct AgentContext {
@@ -94,6 +169,8 @@ pub struct AgentLoopConfig {
     /// Most assistant turns per run; a turn that still calls tools at the
     /// cap ends the run with an error.
     pub max_turns: usize,
+    /// Interception points (see [`AgentHooks`]); `None` runs the plain loop.
+    pub hooks: Option<Arc<dyn AgentHooks>>,
 }
 
 impl AgentLoopConfig {
@@ -106,6 +183,7 @@ impl AgentLoopConfig {
             tools: Vec::new(),
             tool_execution: ToolExecutionMode::Parallel,
             max_turns: DEFAULT_MAX_TURNS,
+            hooks: None,
         }
     }
 }
@@ -208,11 +286,20 @@ async fn run(
 
     let mut turn = 1;
     loop {
-        let llm_context = Context {
+        let mut llm_context = Context {
             system_prompt: context.system_prompt.clone(),
             messages: context.messages.clone(),
             tools: tools.clone(),
         };
+        if let Some(hooks) = &config.hooks {
+            let ctx = PrepareRequestContext {
+                turn,
+                context: llm_context.clone(),
+            };
+            if let Some(replaced) = hooks.prepare_request(ctx).await {
+                llm_context = replaced;
+            }
+        }
         let mut reply = stream_assistant(&config, &llm_context, &tx).await?;
 
         let calls: Vec<ToolCall> = reply
@@ -403,7 +490,26 @@ async fn run_tool(
         ));
     }
     match tool {
-        Some(tool) => tool.execute(call.id.clone(), call.arguments.clone()).await,
+        Some(tool) => {
+            let Some(hooks) = &config.hooks else {
+                return tool.execute(call.id.clone(), call.arguments.clone()).await;
+            };
+            let ctx = ToolCallContext {
+                tool_call_id: call.id.clone(),
+                tool_name: call.name.clone(),
+                args: call.arguments.clone(),
+            };
+            if let Some(decision) = hooks.before_tool_call(ctx.clone()).await
+                && decision.block
+            {
+                return AgentToolResult::error(decision.reason.unwrap_or_else(|| "blocked".into()));
+            }
+            let result = tool.execute(call.id.clone(), call.arguments.clone()).await;
+            match hooks.after_tool_call(ctx, result.clone()).await {
+                Some(patch) => patch.apply(result),
+                None => result,
+            }
+        }
         None => {
             let known: Vec<&str> = config.tools.iter().map(|t| t.name()).collect();
             AgentToolResult::error(format!(
@@ -797,6 +903,161 @@ mod tests {
                 .contains("stopped after 3 turns")
         );
         assert!(matches!(events.last(), Some(AgentEvent::AgentEnd { .. })));
+    }
+
+    /// Hooks that block one tool, patch results, and rewrite the system
+    /// prompt; records which tools it was asked about.
+    #[derive(Default)]
+    struct TestHooks {
+        block: Option<&'static str>,
+        patch: Option<AfterToolCallResult>,
+        system_prompt: Option<&'static str>,
+        asked: Mutex<Vec<String>>,
+    }
+
+    impl AgentHooks for TestHooks {
+        fn prepare_request(&self, ctx: PrepareRequestContext) -> BoxFuture<Option<Context>> {
+            let replaced = self.system_prompt.map(|prompt| Context {
+                system_prompt: Some(format!("{prompt} (turn {})", ctx.turn)),
+                ..ctx.context
+            });
+            Box::pin(async move { replaced })
+        }
+
+        fn before_tool_call(
+            &self,
+            ctx: ToolCallContext,
+        ) -> BoxFuture<Option<BeforeToolCallResult>> {
+            self.asked.lock().unwrap().push(ctx.tool_name.clone());
+            let decision =
+                (self.block == Some(ctx.tool_name.as_str())).then(|| BeforeToolCallResult {
+                    block: true,
+                    reason: Some(format!("{} is off", ctx.tool_name)),
+                });
+            Box::pin(async move { decision })
+        }
+
+        fn after_tool_call(
+            &self,
+            _ctx: ToolCallContext,
+            _result: AgentToolResult,
+        ) -> BoxFuture<Option<AfterToolCallResult>> {
+            let patch = self.patch.clone();
+            Box::pin(async move { patch })
+        }
+    }
+
+    #[tokio::test]
+    async fn before_tool_call_can_block() {
+        struct CountingTool(Arc<Mutex<usize>>);
+        impl AgentTool for CountingTool {
+            fn name(&self) -> &str {
+                "echo"
+            }
+            fn description(&self) -> &str {
+                "counts"
+            }
+            fn parameters(&self) -> Value {
+                serde_json::json!({"type": "object"})
+            }
+            fn execute(
+                &self,
+                _id: String,
+                _args: Map<String, Value>,
+            ) -> BoxFuture<AgentToolResult> {
+                *self.0.lock().unwrap() += 1;
+                Box::pin(async { AgentToolResult::text("ran") })
+            }
+        }
+        let runs = Arc::new(Mutex::new(0));
+        let api = FakeApi::new(vec![
+            Reply::Calls(vec![("c1", "echo")]),
+            Reply::Text("done"),
+        ]);
+        let hooks = Arc::new(TestHooks {
+            block: Some("echo"),
+            patch: Some(AfterToolCallResult {
+                content: Some(vec![Content::Text {
+                    text: "never".into(),
+                }]),
+                is_error: None,
+            }),
+            ..Default::default()
+        });
+        let mut config = config(api.clone(), vec![Arc::new(CountingTool(runs.clone()))]);
+        config.hooks = Some(hooks.clone());
+        let events = run_all(config, AgentContext::default()).await;
+
+        assert_eq!(*runs.lock().unwrap(), 0, "a blocked tool must not run");
+        // Blocked calls still end with tool_execution_end; after_tool_call
+        // doesn't run for them.
+        assert_eq!(
+            tool_results(&events),
+            [AgentToolResult::error("echo is off")]
+        );
+        assert_eq!(*hooks.asked.lock().unwrap(), ["echo"]);
+        let seen = api.seen.lock().unwrap();
+        let Message::ToolResult(result) = &seen[1].messages[2] else {
+            panic!("no tool result");
+        };
+        assert!(result.is_error);
+    }
+
+    #[tokio::test]
+    async fn after_tool_call_overrides_only_given_fields() {
+        let api = FakeApi::new(vec![
+            Reply::Calls(vec![("c1", "echo")]),
+            Reply::Text("done"),
+        ]);
+        let mut config = config(api, vec![Arc::new(EchoTool)]);
+        config.hooks = Some(Arc::new(TestHooks {
+            patch: Some(AfterToolCallResult {
+                content: Some(vec![Content::Text {
+                    text: "[redacted]".into(),
+                }]),
+                is_error: None,
+            }),
+            ..Default::default()
+        }));
+        let events = run_all(config, AgentContext::default()).await;
+        assert_eq!(tool_results(&events), [AgentToolResult::text("[redacted]")]);
+    }
+
+    #[tokio::test]
+    async fn unknown_tools_skip_the_tool_hooks() {
+        let api = FakeApi::new(vec![
+            Reply::Calls(vec![("c1", "missing")]),
+            Reply::Text("done"),
+        ]);
+        let hooks = Arc::new(TestHooks::default());
+        let mut config = config(api, vec![Arc::new(EchoTool)]);
+        config.hooks = Some(hooks.clone());
+        run_all(config, AgentContext::default()).await;
+        assert!(hooks.asked.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn prepare_request_changes_each_model_call() {
+        let api = FakeApi::new(vec![
+            Reply::Calls(vec![("c1", "echo")]),
+            Reply::Text("done"),
+        ]);
+        let mut config = config(api.clone(), vec![Arc::new(EchoTool)]);
+        config.hooks = Some(Arc::new(TestHooks {
+            system_prompt: Some("rewritten"),
+            ..Default::default()
+        }));
+        let context = AgentContext {
+            system_prompt: Some("original".into()),
+            messages: vec![],
+        };
+        run_all(config, context).await;
+        let seen = api.seen.lock().unwrap();
+        assert_eq!(seen[0].system_prompt.as_deref(), Some("rewritten (turn 1)"));
+        assert_eq!(seen[1].system_prompt.as_deref(), Some("rewritten (turn 2)"));
+        // Only the request changes: the second call still carries the
+        // loop's own messages.
+        assert_eq!(seen[1].messages.len(), 3);
     }
 
     #[tokio::test]

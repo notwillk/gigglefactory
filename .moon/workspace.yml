@@ -6,6 +6,7 @@ projects:
   cliagent: "test-agents/cliagent"
   mock-inference: "mock-services/mock-inference"
   giggleskillagent: "test-agents/giggleskillagent"
+  pluginagent: "test-agents/pluginagent"
   promptagent: "test-agents/promptagent"
   proxyagent: "test-agents/proxyagent"
   skillagent: "test-agents/skillagent"

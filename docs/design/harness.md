@@ -30,7 +30,9 @@ it.
   skills can observe or change. The points are: session start and end, turn
   start and end, before and after each model call, before and after each tool
   call, before and after compaction, and errors. Most are built on the agent
-  core's interception points.
+  core's interception points. *Built so far:* plugins get every agent event
+  (run, turn, message and tool events), and the model call and tool call
+  hooks (see [plugins.md](plugins.md#how-plugins-work-decided)).
 - **Skills.** It holds the catalog of skills compiled into the giggleagent and
   handles activation (see the flow below and [skills.md](skills.md)).
 - **Compaction.** When a session's context gets close to the model's context

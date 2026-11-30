@@ -7,16 +7,26 @@
 //!   returns the `SKILL.md` body (without frontmatter); for a skill with a
 //!   [`GiggleSkill`] compiled in, it runs the giggle skill instead.
 //! - [`Harness`] assembles the system prompt and the tool list.
+//! - [`Plugin`]s (operator middleware) are composed by a [`PluginChain`]
+//!   into the agent core's hooks; [`AgentDefinition::run`] runs the loop
+//!   with them and delivers every event to them.
 //!
-//! Sessions, lifecycle hooks, compaction, logging and plugins are not built
-//! yet (see docs/status.md).
+//! Sessions, compaction and structured logging are not built yet (see
+//! docs/status.md).
 
+pub mod plugin;
 pub mod skill;
 
-pub use giggle_core::{AgentToolResult, BoxFuture};
+pub use giggle_core::{
+    AfterToolCallResult, AgentEvent, AgentToolResult, BeforeToolCallResult, BoxFuture,
+    PrepareRequestContext, ToolCallContext,
+};
 pub use giggle_embed::{EmbeddedFile, EmbeddedSkill};
+pub use plugin::{Plugin, PluginChain};
 
-use giggle_core::AgentTool;
+use futures_util::StreamExt;
+use giggle_core::{AgentContext, AgentEventStream, AgentHooks, AgentTool, agent_loop};
+use giggle_inference::Message;
 use serde_json::{Map, Value, json};
 use skill::{SkillError, SkillMd, check_dir, parse_skill_md};
 use std::sync::Arc;
@@ -234,9 +244,32 @@ pub struct AgentDefinition {
     pub system_prompt: String,
     pub client_system_prompt: ClientSystemPrompt,
     pub config: giggle_core::AgentLoopConfig,
+    /// The manifest's plugins, in order.
+    pub plugins: PluginChain,
 }
 
 impl AgentDefinition {
+    /// Run the agent loop with this agent's plugins: their hooks go into the
+    /// loop, and every event reaches them (in order) before the caller sees
+    /// it. UX adapters run the agent through this, never `agent_loop`
+    /// directly.
+    pub fn run(&self, prompts: Vec<Message>, context: AgentContext) -> AgentEventStream {
+        if self.plugins.is_empty() {
+            return agent_loop(prompts, context, self.config.clone());
+        }
+        let mut config = self.config.clone();
+        let hooks: Arc<dyn AgentHooks> = Arc::new(self.plugins.clone());
+        config.hooks = Some(hooks);
+        let plugins = self.plugins.clone();
+        Box::pin(agent_loop(prompts, context, config).then(move |event| {
+            let notified = plugins.notify(&event);
+            async move {
+                notified.await;
+                event
+            }
+        }))
+    }
+
     /// The system prompt for one run, given any client-supplied system text.
     /// With none, the harness's prompt is used unmodified.
     pub fn system_prompt_for(&self, client_system: &[String]) -> String {
@@ -416,6 +449,7 @@ mod tests {
                 },
                 giggle_inference::StreamOptions::default(),
             ),
+            plugins: PluginChain::default(),
         }
     }
 

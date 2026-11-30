@@ -1,0 +1,3 @@
+# A test agent: build, e2e and their check levels come from
+# .moon/tasks/test-agent.yml.
+tags: ["test-agent"]

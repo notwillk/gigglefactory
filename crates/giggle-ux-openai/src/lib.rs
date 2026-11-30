@@ -15,7 +15,7 @@ use axum::{
     routing::{get, post},
 };
 use futures_util::StreamExt;
-use giggle_core::{AgentContext, AgentEvent, agent_loop};
+use giggle_core::{AgentContext, AgentEvent};
 pub use giggle_harness::{AgentDefinition, ClientSystemPrompt};
 use giggle_inference::{
     AssistantMessage, Content, Message, StopReason, Usage, UserMessage, now_millis,
@@ -107,7 +107,7 @@ async fn chat_completions(State(agent): State<Arc<AgentDefinition>>, body: Bytes
         Ok(input) => input,
         Err(message) => return error(StatusCode::BAD_REQUEST, "invalid_request_error", &message),
     };
-    let events = agent_loop(prompts, context, agent.config.clone());
+    let events = agent.run(prompts, context);
     let id = format!("chatcmpl-{}", now_millis());
     let created = now_millis() / 1000;
 
@@ -377,6 +377,7 @@ mod tests {
                 },
                 StreamOptions::default(),
             ),
+            plugins: giggle_harness::PluginChain::default(),
         }
     }
 

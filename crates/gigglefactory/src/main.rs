@@ -6,6 +6,7 @@
 //! (giggle-embed): each as its spec, or with a giggle skill compiled in. An
 //! agent with neither passes each message to the model: one turn.
 
+mod plugins;
 mod skills;
 
 use anyhow::{Context, Result, bail};
@@ -23,6 +24,9 @@ const AGENT_MAIN: &str = include_str!("../templates/agent/main.rs.tmpl");
 /// Where the giggle-* crates live, for the generated crate's path
 /// dependencies. Spike: the CLI must be built from this repository.
 const CRATES_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+
+/// Where the core plugins live (one crate per directory). Spike: as above.
+const PLUGINS_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins");
 
 #[derive(Parser)]
 #[command(
@@ -81,6 +85,9 @@ struct AgentSection {
     /// UX adapters to compile in, in order; the first one's default
     /// command runs when no subcommand is given. Default: ["openai"].
     ux: Option<Vec<String>>,
+    /// Core plugins (directories under the repository's `plugins/`), in
+    /// order: the first sees each call first.
+    plugins: Option<Vec<String>>,
 }
 
 /// A UX adapter the compiler knows: manifest name, crate, generated enum
@@ -248,11 +255,18 @@ fn generate_agent(project: &Path, agent: &AgentSection) -> Result<Generated> {
     )?;
     let skills = skills::code(&resolved)?;
     let ux = ux_code(agent.ux.as_deref())?;
+    let plugins_dir = Path::new(PLUGINS_DIR)
+        .canonicalize()
+        .context("locating the core plugins")?;
+    let plugins = plugins::resolve(&plugins_dir, agent.plugins.as_deref().unwrap_or_default())?;
+    let plugins_code = plugins::code(&plugins)?;
     let fill = |template: &str| {
         template
             // First: the adapter dependency lines contain {{crates_dir}}.
             .replace("{{ux_deps}}", &ux.deps)
             .replace("{{giggle_deps}}", &skills.deps)
+            .replace("{{plugin_deps}}", &plugins_code.deps)
+            .replace("{{plugin_constructors}}", &plugins_code.constructors)
             .replace("{{name}}", &agent.name)
             .replace("{{crates_dir}}", &crates_dir)
             .replace("{{client_system_prompt}}", "Append")
@@ -268,6 +282,7 @@ fn generate_agent(project: &Path, agent: &AgentSection) -> Result<Generated> {
         None => "instructions: none".to_string(),
     }];
     summary.extend(resolved.iter().map(skills::ResolvedSkill::summary));
+    summary.push(plugins::summary(&plugins));
     Ok(Generated {
         name: agent.name.clone(),
         files: vec![
