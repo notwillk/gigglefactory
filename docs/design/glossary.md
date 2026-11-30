@@ -63,6 +63,14 @@ giggle skill never changes the spec.
 ### Core skill
 A skill that ships with gigglefactory and that any agent project can include.
 
+### Skill crate
+A Rust crate that packages exactly one skill: its spec, embedded unmodified,
+and the implementation the crate chooses (the spec, or a giggle skill). It
+exports `skill() -> StaticSkill`. Agent projects include one with
+`skills = [{ library = "<name>" }]`, taking only the skills they need. Skill
+crates live in the repository's `skills/` directory; core skills will ship
+this way.
+
 ### Embed library
 The core library that copies a skill directory's raw files into a binary at
 build time, byte for byte (in Rust, `include_str!` and `include_bytes!`).

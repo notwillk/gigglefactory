@@ -6,6 +6,7 @@
 //! (giggle-embed): each as its spec, or with a giggle skill compiled in. An
 //! agent with neither passes each message to the model: one turn.
 
+mod core_crates;
 mod plugins;
 mod skills;
 
@@ -27,6 +28,9 @@ const CRATES_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
 
 /// Where the core plugins live (one crate per directory). Spike: as above.
 const PLUGINS_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins");
+
+/// Where the skill crates live (one skill per crate). Spike: as above.
+const SKILLS_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../skills");
 
 #[derive(Parser)]
 #[command(
@@ -248,8 +252,12 @@ fn generate_agent(project: &Path, agent: &AgentSection) -> Result<Generated> {
         bail!("`max_turns` must be at least 1");
     }
     let mut warnings = Vec::new();
+    let skills_dir = Path::new(SKILLS_DIR)
+        .canonicalize()
+        .context("locating the skill crates")?;
     let resolved = skills::resolve(
         project,
+        &skills_dir,
         agent.skills.as_deref().unwrap_or_default(),
         &mut warnings,
     )?;
@@ -271,7 +279,7 @@ fn generate_agent(project: &Path, agent: &AgentSection) -> Result<Generated> {
             .replace("{{crates_dir}}", &crates_dir)
             .replace("{{client_system_prompt}}", "Append")
             .replace("{{max_turns}}", &max_turns.to_string())
-            .replace("{{skill_count}}", &resolved.len().to_string())
+            .replace("{{skill_count}}", &skills.spec_count.to_string())
             .replace("{{skill_specs}}", &skills.specs)
             .replace("{{skill_constructors}}", &skills.constructors)
             .replace("{{ux}}", &ux.items)

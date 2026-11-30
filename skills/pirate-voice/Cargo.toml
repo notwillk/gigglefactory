@@ -1,0 +1,13 @@
+# Skill crate `pirate-voice`: one skill, its spec embedded, ready for any
+# agent project to include with `skills = [{ library = "pirate-voice" }]`.
+# Fields are explicit rather than inherited from the workspace, because
+# generated giggleagent crates outside the workspace depend on this crate.
+[package]
+name = "skill-pirate-voice"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+giggle-harness = { path = "../../crates/giggle-harness" }

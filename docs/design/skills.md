@@ -219,11 +219,44 @@ call the model, run tools, register hooks while it is active, emit events,
 and notice an abort. What it returns goes back to the model as the result of
 the activation tool.
 
+## Skill crates (decided)
+
+A [skill crate](glossary.md#skill-crate) packages **one skill** as a Rust
+crate, so that agents share skills without reaching into each other's
+folders, and each agent includes only the skills it needs. The first is
+`skills/pirate-voice`.
+
+```text
+skills/pirate-voice/
+├── Cargo.toml     # package skill-pirate-voice; depends on giggle-harness
+├── src/lib.rs     # pub fn skill() -> StaticSkill
+└── spec/          # the Agent Skills spec, unmodified (SKILL.md, scripts/, ...)
+```
+
+- **The contract.** The crate embeds its own spec with `include_bytes!`
+  (an `EmbeddedSkill` whose `dir` is the skill's name) and exports
+  `pub fn skill() -> StaticSkill`. **The crate chooses the
+  implementation:** `StaticSkill::spec(...)`, or `StaticSkill::giggle(...)`
+  with a giggle skill.
+- **Its unit tests** check that the spec is a valid skill, and that every
+  file under `spec/` is embedded.
+- **Including one:** `skills = [{ library = "pirate-voice" }]`, mixed freely
+  with path entries.
+  - The compiler finds the crate under the repository's `skills/`. It
+    validates `spec/SKILL.md`, whose name must match the library name, and
+    rejects duplicate skill names across all entries.
+  - It adds the crate as a dependency and calls its `skill()`; the agent
+    embeds nothing itself.
+  - `giggle = ...` isn't allowed on a library entry.
+- `gigglefactory check` prints
+  `skill pirate-voice: library pirate-voice (crate skill-pirate-voice)`.
+
 ## Core skills
 
 gigglefactory ships a set of core skills in this repository, each with its
-spec and any giggle skills, which agent projects can include. Which ones to
-ship is still open. Candidates:
+spec and any giggle skills, which agent projects can include. They'll ship
+as [skill crates](#skill-crates-decided). Which ones to ship is still open.
+Candidates:
 
 - Reading and writing files in a workspace directory.
 - Running shell commands.

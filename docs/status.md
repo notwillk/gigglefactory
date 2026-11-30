@@ -18,9 +18,9 @@ layer and `pi-agent-core` for the agent loop. See
 | [proxyagent](../test-agents/proxyagent/) | The smallest giggleagent: no instructions, no skills, the default UX. Each request is one pass through the loop, so one model call with no tools and no system prompt of its own (a client's system message reaches the model unmodified). | `moon run proxyagent:e2e` |
 | [promptagent](../test-agents/promptagent/) | A baked-in system prompt reaches the model through the real layers: inference client → agent core → UX. | `moon run promptagent:e2e` |
 | [skillagent](../test-agents/skillagent/) | A static skill. The catalog goes in the system prompt, the model calls the `skill` tool, the agent core runs it and takes another turn, and the `SKILL.md` body reaches the model as the tool result. Also covers `--max-turns` and the compiler's skill validation. With `ux = ["openai", "cli"]`, the same binary serves when given no arguments and answers `skillagent -m "message"` on the command line. | `moon run skillagent:e2e` |
-| [cliagent](../test-agents/cliagent/) | A CLI-only giggleagent (`ux = ["cli"]`) that reuses skillagent's skill. Covers `cliagent -m "message"`, `--message -` (stdin), a message starting with `-`, `serve` being rejected without the openai adapter, usage when there is no message, exit codes, and the compiler's `ux` validation. | `moon run cliagent:e2e` |
+| [cliagent](../test-agents/cliagent/) | A CLI-only giggleagent (`ux = ["cli"]`) that includes the pirate-voice [skill crate](../skills/pirate-voice/) (`skills = [{ library = "pirate-voice" }]`). Covers `cliagent -m "message"`, `--message -` (stdin), a message starting with `-`, `serve` being rejected without the openai adapter, usage when there is no message, exit codes, and the compiler's `ux` validation. | `moon run cliagent:e2e` |
 | [giggleskillagent](../test-agents/giggleskillagent/) | A **giggle skill**: `word-stats`, whose spec says to run `scripts/stats.sh`, has a Rust giggle skill (`giggle/v1`) compiled in instead. Covers the giggle skill matching the script's output, the model getting the result rather than the markdown, the catalog coming from the spec, `check` (the chosen implementation, `giggle = "spec"`, spec drift warnings, unknown names), and `spec-hash` matching the sidecar. | `moon run giggleskillagent:e2e` |
-| [pluginagent](../test-agents/pluginagent/) | **Plugins**: the core plugins `audit-log` (every agent event as JSONL in `AUDIT_LOG_PATH`) and `tool-policy` (blocks the tools in `TOOL_POLICY_DENY`), compiled in through `plugins = [...]`. Covers the full ordered event log, a blocked call reaching the model as an error result while audit-log still records it, a plugin that can't start stopping the agent (exit 2), and the compiler rejecting unknown and duplicate plugins. | `moon run pluginagent:e2e` |
+| [pluginagent](../test-agents/pluginagent/) | **Plugins**: the core plugins `audit-log` (every agent event as JSONL in `AUDIT_LOG_PATH`) and `tool-policy` (blocks the tools in `TOOL_POLICY_DENY`), compiled in through `plugins = [...]`, with the pirate-voice skill crate for a tool to call. Covers the full ordered event log, a blocked call reaching the model as an error result while audit-log still records it, a plugin that can't start stopping the agent (exit 2), and the compiler rejecting unknown and duplicate plugins. | `moon run pluginagent:e2e` |
 
 All six run hermetically against
 [mock-inference](../mock-services/mock-inference/src/main.rs), a fake
@@ -235,7 +235,8 @@ Built:
     of its own);
   - `client_system_prompt` (only `append` is accepted);
   - `skills = [...]`: static skills, as a directory relative to the project
-    or as `{ path, giggle }`. `giggle` names a giggle skill from the skill's
+    or as `{ path, giggle }`, or a skill crate by name (`{ library = "pirate-voice" }`,
+    a crate under [skills/](../skills/)). `giggle` names a giggle skill from the skill's
     `giggle.toml`, or `"spec"`; without it, the sidecar's `default` is
     used, else the spec;
   - `max_turns` (default 16);
@@ -291,6 +292,23 @@ Spike shortcuts to fix:
 - **The table of UX adapters is hard-coded in the compiler** (`UX_ADAPTERS`:
   each adapter's name, crate and subcommands), so a new adapter means
   editing it.
+
+### Skill crates: [skills/](../skills/) (first one)
+
+Built:
+- **[pirate-voice](../skills/pirate-voice/src/lib.rs):** one skill per
+  crate, its spec in `spec/` embedded by the crate, `skill() -> StaticSkill`
+  (a spec skill). Its tests check that the spec is valid and that every
+  file under `spec/` is embedded. cliagent and pluginagent include it with
+  `{ library = "pirate-voice" }`; skillagent keeps its own local copy, to
+  keep testing a project-local spec skill.
+- **The compiler** resolves library entries next to the core plugins (a
+  shared `core_crates` lookup), validates `spec/SKILL.md`, and calls the
+  crate's `skill()`. See [skills.md](design/skills.md#skill-crates-decided).
+
+Not yet: a skill crate with a giggle skill, and core skills shipped this
+way. Spike shortcut: like core plugins, skill crates are found next to the
+compiler's own source and depend on `giggle-harness` by relative path.
 
 ### Plugins: [plugins/](../plugins/) (first two)
 
@@ -382,3 +400,4 @@ Spike shortcuts: core plugins are found next to the compiler's own source
 | #13 | The `proxy` runtime is gone: proxyagent is an ordinary giggleagent with no instructions or skills; `instructions` is optional |
 | #14 | Test-agent scaffolding: shared `test-agents/e2e-lib.sh` and `.moon/tasks/test-agent.yml` (by tag); e2e scripts no longer build |
 | #15 | Plugins: pi-style hooks in the agent core (`AgentHooks`), `Plugin`/`PluginChain` and `AgentDefinition::run` in the harness, `plugins = [...]`, the audit-log and tool-policy plugins, pluginagent |
+| #16 | Skill crates: `skills/pirate-voice` (one skill per crate), `{ library = "..." }` skills entries, cliagent and pluginagent use it |

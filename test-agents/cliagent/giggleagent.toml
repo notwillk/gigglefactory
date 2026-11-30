@@ -2,7 +2,7 @@
 [agent]
 name = "cliagent"
 instructions = "instructions.md"
-# Reuses skillagent's static skill rather than copying it.
-skills = ["../skillagent/skills/pirate-voice"]
+# The pirate-voice skill crate (skills/pirate-voice), shared by test agents.
+skills = [{ library = "pirate-voice" }]
 # CLI only: `cliagent -m "message"` sends one message and prints the reply.
 ux = ["cli"]
