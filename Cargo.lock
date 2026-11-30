@@ -521,6 +521,7 @@ version = "0.1.0"
 name = "giggle-harness"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "giggle-core",
  "giggle-embed",
  "giggle-inference",
@@ -537,6 +538,23 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "giggle-plugin-audit-log"
+version = "0.1.0"
+dependencies = [
+ "giggle-harness",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "giggle-plugin-tool-policy"
+version = "0.1.0"
+dependencies = [
+ "giggle-harness",
  "tokio",
 ]
 

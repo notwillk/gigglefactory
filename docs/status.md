@@ -20,8 +20,9 @@ layer and `pi-agent-core` for the agent loop. See
 | [skillagent](../test-agents/skillagent/) | A static skill. The catalog goes in the system prompt, the model calls the `skill` tool, the agent core runs it and takes another turn, and the `SKILL.md` body reaches the model as the tool result. Also covers `--max-turns` and the compiler's skill validation. With `ux = ["openai", "cli"]`, the same binary serves when given no arguments and answers `skillagent -m "message"` on the command line. | `moon run skillagent:e2e` |
 | [cliagent](../test-agents/cliagent/) | A CLI-only giggleagent (`ux = ["cli"]`) that reuses skillagent's skill. Covers `cliagent -m "message"`, `--message -` (stdin), a message starting with `-`, `serve` being rejected without the openai adapter, usage when there is no message, exit codes, and the compiler's `ux` validation. | `moon run cliagent:e2e` |
 | [giggleskillagent](../test-agents/giggleskillagent/) | A **giggle skill**: `word-stats`, whose spec says to run `scripts/stats.sh`, has a Rust giggle skill (`giggle/v1`) compiled in instead. Covers the giggle skill matching the script's output, the model getting the result rather than the markdown, the catalog coming from the spec, `check` (the chosen implementation, `giggle = "spec"`, spec drift warnings, unknown names), and `spec-hash` matching the sidecar. | `moon run giggleskillagent:e2e` |
+| [pluginagent](../test-agents/pluginagent/) | **Plugins**: the core plugins `audit-log` (every agent event as JSONL in `AUDIT_LOG_PATH`) and `tool-policy` (blocks the tools in `TOOL_POLICY_DENY`), compiled in through `plugins = [...]`. Covers the full ordered event log, a blocked call reaching the model as an error result while audit-log still records it, a plugin that can't start stopping the agent (exit 2), and the compiler rejecting unknown and duplicate plugins. | `moon run pluginagent:e2e` |
 
-All five run hermetically against
+All six run hermetically against
 [mock-inference](../mock-services/mock-inference/src/main.rs), a fake
 OpenAI-spec server:
 - it accepts only the keys in `--keys`;
@@ -81,14 +82,24 @@ Built:
 - **`max_turns`** (default 16): a turn that still calls tools at the cap ends
   the run with `stopReason: error`, "stopped after N turns".
 - **Model failures** end the turn normally, with `stopReason: error`.
+- **Interception points:** `AgentHooks` (in `config.hooks`, default `None`),
+  pi's callbacks in snake case:
+  - `prepare_request` before each model call can replace that request's
+    `Context`;
+  - `before_tool_call`, after `tool_execution_start` and argument checks, can
+    block a call: the tool doesn't run and its result is an error with the
+    reason. Unknown tools and invalid arguments skip the tool hooks;
+  - `after_tool_call` can override a result's `content` and/or `isError`
+    (not run for blocked calls).
 
 Not yet:
 - `tool_execution_update` (tools that report progress while they run), and
   passing abort through to tools that are running.
 - The stateful `Agent` (pi's `prompt()`, `steer()` and `followUp()`).
-- Interception points for harness hooks (`beforeToolCall` and the like).
+- pi's other hooks: `transformContext`, `finishTurn`, `prepareNextTurn`,
+  steering and follow-up messages, and `terminate` on tool hooks.
 
-### Harness: [crates/giggle-harness](../crates/giggle-harness/src/lib.rs) (static skills only)
+### Harness: [crates/giggle-harness](../crates/giggle-harness/src/lib.rs) (static skills and plugins)
 
 Built:
 - **`skill::parse_skill_md`.** It splits the `SKILL.md` frontmatter and
@@ -117,6 +128,14 @@ Built:
     there are no tools.
 - **`AgentDefinition` and `ClientSystemPrompt`,** shared by every UX adapter.
   `system_prompt_for(client_system)` applies the `append` rule.
+  `AgentDefinition::run(prompts, context)` is how UX adapters run the agent:
+  it puts the plugins' hooks into the loop and delivers every event to them
+  before the adapter sees it.
+- **Plugins** ([plugin.rs](../crates/giggle-harness/src/plugin.rs)): the
+  `Plugin` trait (`name`, `on_event`, and the three core hooks), and
+  `PluginChain`, which composes plugins in manifest order: `prepare_request`
+  and `after_tool_call` chain, the first `before_tool_call` block wins, and
+  `on_event` is awaited for each plugin in turn.
 - **Configuration still lives in the generated `main.rs`**
   ([templates/agent/main.rs.tmpl](../crates/gigglefactory/templates/agent/main.rs.tmpl)):
   - the embedded instructions and skills;
@@ -134,8 +153,8 @@ Not yet:
   own spike, after all four layers are complete.
 - **Sessions and their storage.** Every request (server) or invocation
   (CLI) is one exchange with no history.
-- Lifecycle hooks, compaction, logging and tracing (servers only write lines
-  to stderr), and plugins.
+- Session and compaction hooks (there are no sessions yet), and structured
+  logging and tracing (servers only write lines to stderr).
 
 ### Embed library: [crates/giggle-embed](../crates/giggle-embed/src/lib.rs) (built)
 
@@ -222,7 +241,10 @@ Built:
   - `max_turns` (default 16);
   - `ux = ["openai", "cli"]`: the UX adapters to compile in, in order
     (default `["openai"]`). Unknown or duplicate adapters, and overlapping
-    subcommands, are rejected.
+    subcommands, are rejected;
+  - `plugins = ["audit-log", "tool-policy"]`: core plugins, in order. Each
+    name is a crate under [plugins/](../plugins/); unknown and duplicate
+    names are rejected.
 - **Static skills:** for each skill directory, the compiler:
   - validates `SKILL.md` with the harness's parser, and checks that the name
     matches the directory and isn't a duplicate;
@@ -270,9 +292,34 @@ Spike shortcuts to fix:
   each adapter's name, crate and subcommands), so a new adapter means
   editing it.
 
-### Plugins: not started
+### Plugins: [plugins/](../plugins/) (first two)
 
-None of [plugins.md](design/plugins.md) is built yet.
+Built:
+- **The contract** ([plugins.md](design/plugins.md#how-plugins-work-decided)):
+  a plugin crate depends on `giggle-harness`, implements `Plugin`, and
+  exports `plugin() -> Result<Arc<dyn Plugin>, String>`, reading its own
+  environment variables. An `Err` stops the giggleagent at startup with exit
+  2 (`<agent>: plugin <name>: <message>`).
+- **[audit-log](../plugins/audit-log/src/lib.rs):** appends every agent event
+  (except `message_update` deltas) to `AUDIT_LOG_PATH` as JSON lines.
+- **[tool-policy](../plugins/tool-policy/src/lib.rs):** blocks the tools
+  named in `TOOL_POLICY_DENY` (comma-separated), with the reason
+  `` `<tool>` is denied by tool-policy ``.
+
+Not yet:
+- **Structured tracing** (the `tracing` crate in place of `eprintln!`), and
+  an OTLP/Logfire export plugin with a mock collector.
+- **Manifest defaults** for plugin settings (environment variables only for
+  now), and **project-local plugins** by path (only core plugins by name).
+- **Runtime failures inside a plugin.** Hooks can't fail: a plugin handles
+  its own errors (audit-log reports a failed write on stderr and carries
+  on).
+- **Plugins adding tools,** and the other ideas under
+  [Possible plugins](design/plugins.md#possible-plugins).
+
+Spike shortcuts: core plugins are found next to the compiler's own source
+(`plugins/` in this repository), and their crates depend on
+`giggle-harness` by relative path, like giggle skills.
 
 ## Following pi
 
@@ -281,7 +328,9 @@ None of [plugins.md](design/plugins.md) is built yet.
 | `giggle_inference::types` | `pi-ai` `types.ts` | Same serde field names and tags (camelCase, `role` and `type` tags). `Model` drops cost, reasoning and compat. `StopReason` has no `pending` or `deferred`. `Tool` has no `constrainedSampling`. |
 | `AssistantMessageEvent` | the same | All variants are present. `done`'s reason has no `deferred`. |
 | `InferenceApi::stream` | `stream()` / an api implementation | Aborting works by **dropping the stream**, instead of an `AbortSignal`. |
-| `giggle_core::agent_loop`, `AgentEvent` | `agentLoop`, `AgentEvent` | No `tool_execution_update`. No `transformContext` or `convertToLlm` hooks, and no `beforeToolCall` or `afterToolCall`. **`max_turns` is our own addition;** pi has no turn cap. |
+| `giggle_core::agent_loop`, `AgentEvent` | `agentLoop`, `AgentEvent` | No `tool_execution_update`. No `transformContext`, `convertToLlm`, `finishTurn` or steering hooks. **`max_turns` is our own addition;** pi has no turn cap. |
+| `AgentHooks` (`prepare_request`, `before_tool_call`, `after_tool_call`) | `AgentLoopConfig`'s `prepareRequest`, `beforeToolCall`, `afterToolCall` | One trait object instead of separate callbacks. `prepare_request` can replace only the `Context` (not the model or thinking level). No `terminate`, and `after_tool_call` can override only `content` and `isError`. |
+| `Plugin`, `PluginChain` | coding-agent extensions (`pi.on(...)`) | `on_event` gets every `AgentEvent`, like pi's notification events. Composition follows pi: load (manifest) order, the first block wins, transforms chain. Plugins are compiled in, not loaded at runtime, and there are no session, input or provider-header events. |
 | `AgentTool`, `AgentToolResult` | the same | No `label`, `prepareArguments` or `outputSchema`. The result has only `content` and `isError`: no `details` or `terminate`. Tool-execution end events are emitted in call order after the batch finishes, not as each call completes. |
 | `skill` tool, `<available_skills>` | none: pi lists skills in the prompt and the model reads them with its `read` tool | We activate skills through a dedicated tool, which lets giggle skills replace the markdown later. |
 
@@ -311,8 +360,8 @@ None of [plugins.md](design/plugins.md) is built yet.
 2. **A session handle for giggle skills,** so a giggle skill can call the
    model or run tools. That's needed for giggle skills that do more than
    deterministic work.
-3. **A plugin,** such as a log destination, which proves the harness
-   middleware and requires the harness hook points.
+3. **Structured tracing and an OTLP/Logfire plugin,** on the plugin system:
+   the `tracing` crate for the harness's logs, and a mock OTLP collector.
 4. **The dynamic skills spike,** once all four layers are complete: skills
    read from files at runtime, alongside the static ones.
 
@@ -332,3 +381,4 @@ None of [plugins.md](design/plugins.md) is built yet.
 | #12 | Giggle skills: `GiggleSkill`, the sidecar `giggle.toml`, spec hash, `check` and `spec-hash`, giggleskillagent |
 | #13 | The `proxy` runtime is gone: proxyagent is an ordinary giggleagent with no instructions or skills; `instructions` is optional |
 | #14 | Test-agent scaffolding: shared `test-agents/e2e-lib.sh` and `.moon/tasks/test-agent.yml` (by tag); e2e scripts no longer build |
+| #15 | Plugins: pi-style hooks in the agent core (`AgentHooks`), `Plugin`/`PluginChain` and `AgentDefinition::run` in the harness, `plugins = [...]`, the audit-log and tool-policy plugins, pluginagent |

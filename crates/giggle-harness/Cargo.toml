@@ -1,7 +1,7 @@
 [package]
 name = "giggle-harness"
 version = "0.1.0"
-description = "Harness: static skills (catalog and the `skill` tool) and system prompt assembly"
+description = "Harness: static skills (catalog and the `skill` tool), system prompt assembly and plugins"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 giggle-core = { path = "../giggle-core" }
 giggle-embed = { path = "../giggle-embed" }
+futures-util = "0.3.34"
 giggle-inference = { path = "../giggle-inference" }
 serde_json = "1.0.154"
 yaml-rust2 = { version = "0.13.2", default-features = false }

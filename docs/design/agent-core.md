@@ -40,7 +40,10 @@ happens while the loop runs, and it stops promptly when it is asked to abort.
 - **Interception points.** Before and after each model call, and before and
   after each tool call, the core calls out to whoever is running it. The
   harness builds its [lifecycle hooks](glossary.md#lifecycle-hook) on these.
-  The core gives these points no meaning of its own.
+  The core gives these points no meaning of its own. *Built:* pi's
+  `prepareRequest`, `beforeToolCall` (it can block a call) and
+  `afterToolCall` (it can change a result), as the `AgentHooks` trait; see
+  [plugins.md](plugins.md#how-plugins-work-decided).
 
 ## Not responsible for
 

@@ -1,0 +1,9 @@
+# Agent project manifest for gigglefactory (spike format).
+[agent]
+name = "pluginagent"
+# Reuses skillagent's static skill, so the model has a tool to call.
+skills = ["../skillagent/skills/pirate-voice"]
+ux = ["cli"]
+# Core plugins, in order. audit-log needs AUDIT_LOG_PATH; tool-policy reads
+# an optional TOOL_POLICY_DENY (comma-separated tool names).
+plugins = ["audit-log", "tool-policy"]

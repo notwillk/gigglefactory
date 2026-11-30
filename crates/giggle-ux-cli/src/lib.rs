@@ -9,7 +9,7 @@
 //! only the top-level `--message` option ([`MessageArgs`]).
 
 use futures_util::StreamExt;
-use giggle_core::{AgentContext, AgentEvent, AgentToolResult, agent_loop};
+use giggle_core::{AgentContext, AgentEvent, AgentToolResult};
 use giggle_harness::AgentDefinition;
 use giggle_inference::{AssistantMessageEvent, Content, Message, StopReason, UserMessage};
 use std::io::Write;
@@ -60,7 +60,7 @@ async fn turn(agent: &AgentDefinition, message: &str) -> Result<Vec<Message>, St
         messages: Vec::new(),
     };
     let prompts = vec![Message::User(UserMessage::text(message))];
-    let mut events = agent_loop(prompts, context, agent.config.clone());
+    let mut events = agent.run(prompts, context);
     let stdout = std::io::stdout();
     let stderr = std::io::stderr();
     let mut renderer = Renderer::new(stdout.lock(), stderr.lock());

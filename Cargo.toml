@@ -3,6 +3,8 @@ resolver = "3"
 members = [
   "crates/*",
   "mock-services/*",
+  # Core plugins.
+  "plugins/*",
   # Giggle skill crates in the test agents' skills.
   "test-agents/*/skills/*/giggle/*",
 ]
