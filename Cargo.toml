@@ -3,7 +3,7 @@ resolver = "3"
 members = [
   "crates/*",
   "mock-services/*",
-  # Core plugins.
+  # Plugin crates shared in this repository.
   "plugins/*",
   # Skill crates: one skill each.
   "skills/*",

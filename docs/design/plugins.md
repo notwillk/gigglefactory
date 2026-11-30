@@ -88,29 +88,48 @@ sequenceDiagram
     L-->>B: on_event(tool_execution_end)
 ```
 
-**The crate contract.** A plugin is a Rust crate, compiled into the
-giggleagent; there is no dynamic loading. It depends on `giggle-harness`,
-implements `Plugin`, and exports
-`pub fn plugin() -> Result<Arc<dyn Plugin>, String>`.
+**The contract.** A plugin is Rust code compiled into the giggleagent;
+there is no dynamic loading. It implements `Plugin` and exports
+`pub fn plugin() -> Result<Arc<dyn Plugin>, String>`. It comes in one of two
+forms:
+
+- **A plugin crate,** which depends on `giggle-harness` and can have any
+  other dependencies. It can live anywhere: shared ones live in the
+  repository's `plugins/` directory.
+- **An inline plugin:** a single `.rs` file in the agent project, compiled
+  into the giggleagent as a module. It can use `giggle_harness` and std,
+  which the generated crate already depends on. A plugin that needs other
+  crates should be a plugin crate.
 
 **Configuration** comes only from environment variables, which each plugin
 reads in `plugin()` (for example `AUDIT_LOG_PATH`). Nothing a plugin needs
 at run time is baked into the build. If `plugin()` returns an error, the
 giggleagent stops at startup with exit code 2.
 
-**The manifest** lists core plugins by name, in order:
-`plugins = ["audit-log", "tool-policy"]`. Each name is a crate under the
-repository's `plugins/` directory.
+**The manifest** lists plugins in order, each as a crate by path or a
+file, both relative to the project:
+
+```toml
+plugins = [
+  { path = "../../plugins/audit-log" },   # a plugin crate
+  { file = "plugins/tool_policy.rs" },    # an inline plugin
+]
+```
+
+The file's name, without `.rs`, must be a Rust identifier. Listing the same
+crate or file twice is an error, and so is a bare name.
 
 **UX adapters** run the agent through `AgentDefinition::run`, which puts the
 plugins' hooks into the loop and delivers events to them. No adapter can
 skip the plugins.
 
-## Core plugins
+## Plugins in this repository
 
-- **`audit-log`:** writes every agent event to `AUDIT_LOG_PATH` as JSON lines
-  (streaming deltas left out).
-- **`tool-policy`:** blocks the tools named in `TOOL_POLICY_DENY`.
+- **`audit-log`** (a plugin crate, `plugins/audit-log`): writes every agent
+  event to `AUDIT_LOG_PATH` as JSON lines, with streaming deltas left out.
+- **`tool-policy`** (an inline plugin,
+  `test-agents/pluginagent/plugins/tool_policy.rs`): blocks the tools named
+  in `TOOL_POLICY_DENY`.
 
 ## Possible plugins
 
@@ -169,5 +188,3 @@ system: a new destination is a plugin and nothing more.
   be a skill?
 - Should a plugin be able to end a run (pi's `terminate` and `finishTurn`)
   or answer a model request itself?
-- Should agent projects be able to use their own plugins by path, not only
-  core plugins by name?

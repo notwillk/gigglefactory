@@ -551,14 +551,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "giggle-plugin-tool-policy"
-version = "0.1.0"
-dependencies = [
- "giggle-harness",
- "tokio",
-]
-
-[[package]]
 name = "giggle-ux-cli"
 version = "0.1.0"
 dependencies = [

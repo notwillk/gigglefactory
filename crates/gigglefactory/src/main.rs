@@ -26,9 +26,6 @@ const AGENT_MAIN: &str = include_str!("../templates/agent/main.rs.tmpl");
 /// dependencies. Spike: the CLI must be built from this repository.
 const CRATES_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
 
-/// Where the core plugins live (one crate per directory). Spike: as above.
-const PLUGINS_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins");
-
 /// Where the skill crates live (one skill per crate). Spike: as above.
 const SKILLS_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../skills");
 
@@ -89,9 +86,9 @@ struct AgentSection {
     /// UX adapters to compile in, in order; the first one's default
     /// command runs when no subcommand is given. Default: ["openai"].
     ux: Option<Vec<String>>,
-    /// Core plugins (directories under the repository's `plugins/`), in
-    /// order: the first sees each call first.
-    plugins: Option<Vec<String>>,
+    /// Plugins, in order (the first sees each call first): a crate by path
+    /// (`{ path }`) or a Rust file in the project (`{ file }`).
+    plugins: Option<Vec<plugins::PluginEntry>>,
 }
 
 /// A UX adapter the compiler knows: manifest name, crate, generated enum
@@ -263,10 +260,7 @@ fn generate_agent(project: &Path, agent: &AgentSection) -> Result<Generated> {
     )?;
     let skills = skills::code(&resolved)?;
     let ux = ux_code(agent.ux.as_deref())?;
-    let plugins_dir = Path::new(PLUGINS_DIR)
-        .canonicalize()
-        .context("locating the core plugins")?;
-    let plugins = plugins::resolve(&plugins_dir, agent.plugins.as_deref().unwrap_or_default())?;
+    let plugins = plugins::resolve(project, agent.plugins.as_deref().unwrap_or_default())?;
     let plugins_code = plugins::code(&plugins)?;
     let fill = |template: &str| {
         template
@@ -275,6 +269,7 @@ fn generate_agent(project: &Path, agent: &AgentSection) -> Result<Generated> {
             .replace("{{giggle_deps}}", &skills.deps)
             .replace("{{plugin_deps}}", &plugins_code.deps)
             .replace("{{plugin_constructors}}", &plugins_code.constructors)
+            .replace("{{plugin_modules}}", &plugins_code.modules)
             .replace("{{name}}", &agent.name)
             .replace("{{crates_dir}}", &crates_dir)
             .replace("{{client_system_prompt}}", "Append")
