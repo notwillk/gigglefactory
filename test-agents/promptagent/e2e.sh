@@ -4,8 +4,7 @@
 # the OpenAI-compatible server behaves. No network or real credentials.
 set -euo pipefail
 
-here=$(cd "$(dirname "$0")" && pwd)
-source "$here/../e2e-lib.sh"
+source "$MOON_WORKSPACE_ROOT/test-agents/e2e-lib.sh"
 
 # start_agent <name> <api-key>: starts a promptagent; sets $agent_url.
 start_agent() {

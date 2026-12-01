@@ -15,3 +15,11 @@ members = [
 edition = "2024"
 license = "MIT"
 publish = false
+
+# The giggle-* crates, by workspace-root path: members depend on them with
+# `<crate>.workspace = true`, never a relative `../` path.
+[workspace.dependencies]
+giggle-core = { path = "crates/giggle-core" }
+giggle-embed = { path = "crates/giggle-embed" }
+giggle-harness = { path = "crates/giggle-harness" }
+giggle-inference = { path = "crates/giggle-inference" }

@@ -1,9 +1,10 @@
-//! The manifest's `plugins`, in order: each is a crate by path
-//! (`{ path = "../../plugins/audit-log" }`) or a Rust file in the agent
+//! The manifest's `plugins`, in order: each is a plugin crate that is a moon
+//! project, by id (`{ project = "audit-log" }`), or a Rust file in the agent
 //! project compiled in as a module (`{ file = "plugins/tool_policy.rs" }`).
 //! Either way it exports `plugin() -> Result<Arc<dyn Plugin>, String>`.
 
 use crate::core_crates::{self, CoreCrate};
+use crate::moon::Projects;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -20,8 +21,8 @@ pub enum PluginEntry {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PluginTable {
-    /// A plugin crate's directory, relative to the project.
-    path: Option<PathBuf>,
+    /// A plugin crate: the id of the moon project it is.
+    project: Option<String>,
     /// A plugin's Rust file in the project, relative to it.
     file: Option<PathBuf>,
 }
@@ -61,26 +62,31 @@ impl ResolvedPlugin {
 }
 
 /// Validate every entry, in order.
-pub fn resolve(project: &Path, entries: &[PluginEntry]) -> Result<Vec<ResolvedPlugin>> {
+pub fn resolve(
+    project: &Path,
+    projects: Projects,
+    entries: &[PluginEntry],
+) -> Result<Vec<ResolvedPlugin>> {
     let mut resolved: Vec<ResolvedPlugin> = Vec::new();
     for entry in entries {
         let plugin = match entry {
             PluginEntry::Name(name) => bail!(
-                "plugins entries are `{{ path = \"...\" }}` (a crate) or `{{ file = \"...\" }}` (a Rust file in the project), not a name (`{name}`)"
+                "plugins entries are `{{ project = \"...\" }}` (a plugin crate's moon project) or `{{ file = \"...\" }}` (a Rust file in the project), not a bare name (`{name}`)"
             ),
             PluginEntry::Table(PluginTable {
-                path: Some(path),
+                project: Some(id),
                 file: None,
             }) => ResolvedPlugin::Crate(
-                core_crates::at(&project.join(path))
-                    .with_context(|| format!("plugin crate {}", path.display()))?,
+                projects(id)
+                    .and_then(|root| core_crates::at(&root))
+                    .with_context(|| format!("plugin project `{id}`"))?,
             ),
             PluginEntry::Table(PluginTable {
-                path: None,
+                project: None,
                 file: Some(file),
             }) => inline(project, file)?,
             PluginEntry::Table(_) => {
-                bail!("a `plugins` entry needs exactly one of `path` or `file`")
+                bail!("a `plugins` entry needs exactly one of `project` or `file`")
             }
         };
         if resolved.iter().any(|p| p.canonical() == plugin.canonical()) {
@@ -193,22 +199,37 @@ mod tests {
     use super::*;
     use std::fs;
 
-    /// A fresh project per test (tests run in parallel), with a plugin crate
-    /// (`crates/audit-log`) and an inline plugin (`plugins/policy.rs`).
-    fn project(test: &str) -> PathBuf {
+    /// A fresh workspace per test (tests run in parallel): a moon project
+    /// `audit-log` (a plugin crate at `plugins/audit-log`), and an agent
+    /// project `agent` with inline plugins under `plugins/`.
+    fn workspace(test: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("gf-plugins-{}-{test}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("crates/audit-log")).unwrap();
+        fs::create_dir_all(dir.join("plugins/audit-log")).unwrap();
         fs::write(
-            dir.join("crates/audit-log/Cargo.toml"),
+            dir.join("plugins/audit-log/Cargo.toml"),
             "[package]\nname = \"p-audit\"\n",
         )
         .unwrap();
-        fs::create_dir_all(dir.join("plugins")).unwrap();
-        fs::write(dir.join("plugins/policy.rs"), "// plugin").unwrap();
-        fs::write(dir.join("plugins/Bad-Name.rs"), "").unwrap();
-        fs::write(dir.join("plugins/notes.txt"), "").unwrap();
+        fs::create_dir_all(dir.join("plugins/no-crate")).unwrap();
+        fs::create_dir_all(dir.join("agent/plugins")).unwrap();
+        fs::write(dir.join("agent/plugins/policy.rs"), "// plugin").unwrap();
+        fs::write(dir.join("agent/plugins/Bad-Name.rs"), "").unwrap();
+        fs::write(dir.join("agent/plugins/notes.txt"), "").unwrap();
         dir
+    }
+
+    /// A fake `moon project`: ids are directories under `<workspace>/plugins`.
+    fn resolve_in(workspace: &Path, toml_list: &str) -> Result<Vec<ResolvedPlugin>> {
+        let projects = |id: &str| -> Result<PathBuf> {
+            let root = workspace.join("plugins").join(id);
+            if root.is_dir() {
+                Ok(root)
+            } else {
+                bail!("no moon project `{id}`")
+            }
+        };
+        resolve(&workspace.join("agent"), &projects, &entries(toml_list))
     }
 
     fn entries(toml_list: &str) -> Vec<PluginEntry> {
@@ -221,19 +242,19 @@ mod tests {
             .plugins
     }
 
-    fn error(project: &Path, toml_list: &str) -> String {
-        resolve(project, &entries(toml_list))
+    fn error(workspace: &Path, toml_list: &str) -> String {
+        resolve_in(workspace, toml_list)
             .err()
             .map(|e| format!("{e:#}"))
             .unwrap_or_default()
     }
 
     #[test]
-    fn crates_and_files_resolve_in_order_and_generate_code() {
-        let dir = project("order");
-        let resolved = resolve(
+    fn projects_and_files_resolve_in_order_and_generate_code() {
+        let dir = workspace("order");
+        let resolved = resolve_in(
             &dir,
-            &entries(r#"[{ file = "plugins/policy.rs" }, { path = "crates/audit-log" }]"#),
+            r#"[{ file = "plugins/policy.rs" }, { project = "audit-log" }]"#,
         )
         .unwrap();
         assert_eq!(
@@ -246,7 +267,7 @@ mod tests {
             "{}",
             code.deps
         );
-        let policy = dir.join("plugins/policy.rs").canonicalize().unwrap();
+        let policy = dir.join("agent/plugins/policy.rs").canonicalize().unwrap();
         assert_eq!(
             code.modules,
             format!(
@@ -263,33 +284,29 @@ mod tests {
 
     #[test]
     fn bad_entries_are_errors() {
-        let dir = project("errors");
-        assert!(error(&dir, r#"["audit-log"]"#).contains("not a name (`audit-log`)"));
-        assert!(error(&dir, "[{}]").contains("exactly one of `path` or `file`"));
-        assert!(
-            error(
-                &dir,
-                r#"[{ path = "crates/audit-log", file = "plugins/policy.rs" }]"#
-            )
-            .contains("exactly one of")
+        let dir = workspace("errors");
+        let check = |list: &str, expected: &str| {
+            let err = error(&dir, list);
+            assert!(err.contains(expected), "{list}: {err}");
+        };
+        check(r#"["audit-log"]"#, "not a bare name (`audit-log`)");
+        check("[{}]", "exactly one of `project` or `file`");
+        check(
+            r#"[{ project = "audit-log", file = "plugins/policy.rs" }]"#,
+            "exactly one of",
         );
-        assert!(error(&dir, r#"[{ path = "nope" }]"#).contains("has no Cargo.toml"));
-        assert!(error(&dir, r#"[{ file = "plugins/missing.rs" }]"#).contains("not found"));
-        assert!(error(&dir, r#"[{ file = "plugins/notes.txt" }]"#).contains("not a .rs file"));
-        assert!(error(&dir, r#"[{ file = "plugins/Bad-Name.rs" }]"#).contains("Rust identifier"));
-        assert!(
-            error(
-                &dir,
-                r#"[{ path = "crates/audit-log" }, { path = "crates/../crates/audit-log" }]"#
-            )
-            .contains("more than once")
+        check(r#"[{ project = "nope" }]"#, "no moon project `nope`");
+        check(r#"[{ project = "no-crate" }]"#, "has no Cargo.toml");
+        check(r#"[{ file = "plugins/missing.rs" }]"#, "not found");
+        check(r#"[{ file = "plugins/notes.txt" }]"#, "not a .rs file");
+        check(r#"[{ file = "plugins/Bad-Name.rs" }]"#, "Rust identifier");
+        check(
+            r#"[{ project = "audit-log" }, { project = "audit-log" }]"#,
+            "more than once",
         );
-        assert!(
-            error(
-                &dir,
-                r#"[{ file = "plugins/policy.rs" }, { file = "plugins/policy.rs" }]"#
-            )
-            .contains("more than once")
+        check(
+            r#"[{ file = "plugins/policy.rs" }, { file = "plugins/policy.rs" }]"#,
+            "more than once",
         );
     }
 
@@ -300,6 +317,7 @@ mod tests {
             #[allow(dead_code)]
             plugins: Vec<PluginEntry>,
         }
-        assert!(toml::from_str::<T>(r#"plugins = [{ path = "x", nope = 1 }]"#).is_err());
+        assert!(toml::from_str::<T>(r#"plugins = [{ project = "x", nope = 1 }]"#).is_err());
+        assert!(toml::from_str::<T>(r#"plugins = [{ path = "x" }]"#).is_err());
     }
 }

@@ -240,16 +240,21 @@ skills/pirate-voice/
   with a giggle skill.
 - **Its unit tests** check that the spec is a valid skill, and that every
   file under `spec/` is embedded.
-- **Including one:** `skills = [{ library = "pirate-voice" }]`, mixed freely
-  with path entries.
-  - The compiler finds the crate under the repository's `skills/`. It
-    validates `spec/SKILL.md`, whose name must match the library name, and
+- **A skill crate is a moon project,** for example `pirate-voice` at
+  `skills/pirate-voice`.
+- **Including one:** `skills = [{ project = "pirate-voice" }]`, mixed
+  freely with path entries. The agent project also lists the project in
+  its `moon.yml` `dependsOn`.
+  - The compiler resolves the id with `moon project <id>`. It validates
+    `spec/SKILL.md`, whose name must match the crate's directory, and
     rejects duplicate skill names across all entries.
   - It adds the crate as a dependency and calls its `skill()`; the agent
     embeds nothing itself.
-  - `giggle = ...` isn't allowed on a library entry.
+  - `giggle = ...` isn't allowed on a project entry.
+  - Path entries are only for skill directories inside the agent project
+    itself; another project's files are never reached with `../`.
 - `gigglefactory check` prints
-  `skill pirate-voice: library pirate-voice (crate skill-pirate-voice)`.
+  `skill pirate-voice: project pirate-voice (crate skill-pirate-voice)`.
 
 ## Core skills
 

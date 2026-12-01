@@ -1,15 +1,24 @@
 # Shared helpers for test agents' hermetic e2e scripts. Each e2e.sh does:
 #
 #   set -euo pipefail
-#   here=$(cd "$(dirname "$0")" && pwd)
-#   source "$here/../e2e-lib.sh"
+#   source "$MOON_WORKSPACE_ROOT/test-agents/e2e-lib.sh"
 #
-# Run an e2e test through moon (`moon run <agent>:e2e`): its deps build the
-# binaries used here (bin/<agent> via <agent>:build; gigglefactory and
-# mock-inference via root:build). No network or real credentials needed.
+# Run an e2e test through moon (`moon run <agent>:e2e`): moon sets the
+# workspace and project roots, and the task's deps build the binaries used
+# here (bin/<agent> via <agent>:build; gigglefactory and mock-inference via
+# root:build). No network or real credentials needed. Paths are from the
+# workspace root or the agent's own project, never `../` across projects.
 
-root=$(cd "$here/../.." && pwd)
-work=$(mktemp -d)
+if [ -z "${MOON_WORKSPACE_ROOT:-}" ] || [ -z "${MOON_PROJECT_ROOT:-}" ]; then
+  echo "FAIL: run this through moon: moon run <agent>:e2e" >&2
+  exit 1
+fi
+root=$MOON_WORKSPACE_ROOT
+here=$MOON_PROJECT_ROOT
+# Scratch space inside the agent's own project (gitignored .giggle/), so
+# temporary agent projects are still inside the moon workspace.
+mkdir -p "$here/.giggle"
+work=$(mktemp -d "$here/.giggle/e2e.XXXXXX")
 pids=()
 
 cleanup() {
