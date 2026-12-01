@@ -47,3 +47,10 @@ it is created and each time it starts. To run them by hand:
 | --- | --- |
 | `make devcontainer check` | Reports which rules fail. Changes nothing. |
 | `make devcontainer fix` | Runs the fix for each failing rule. This is what the container runs on create and start. |
+
+## Agent skills
+
+Coding agents get moonrepo's official
+[`debug-task`](.claude/skills/debug-task/SKILL.md) skill for diagnosing moon
+tasks, vendored unmodified at a pinned commit. Where it comes from and how to
+update it are in [.claude/skills/README.md](.claude/skills/README.md).

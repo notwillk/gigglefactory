@@ -67,9 +67,9 @@ A skill that ships with gigglefactory and that any agent project can include.
 A Rust crate that packages exactly one skill: its spec, embedded unmodified,
 and the implementation the crate chooses (the spec, or a giggle skill). It
 exports `skill() -> StaticSkill`. Agent projects include one with
-`skills = [{ library = "<name>" }]`, taking only the skills they need. Skill
-crates live in the repository's `skills/` directory; core skills will ship
-this way.
+`skills = [{ project = "<id>" }]`, taking only the skills they need. Each skill
+crate is a moon project (shared ones live in `skills/`), and the agent lists it
+in its `dependsOn`. Core skills will ship this way.
 
 ### Embed library
 The core library that copies a skill directory's raw files into a binary at

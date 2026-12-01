@@ -1,0 +1,5 @@
+# Skill crate `pirate-voice`. Agent projects include it by this project's id,
+# `skills = [{ project = "pirate-voice" }]`, and list it in their `dependsOn`.
+# It's a member of the Cargo workspace, so the root project's cargo tasks
+# build, lint and test it.
+tags: ["skill"]

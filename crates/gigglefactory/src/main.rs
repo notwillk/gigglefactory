@@ -7,6 +7,7 @@
 //! agent with neither passes each message to the model: one turn.
 
 mod core_crates;
+mod moon;
 mod plugins;
 mod skills;
 
@@ -22,12 +23,10 @@ use std::{
 const AGENT_CARGO: &str = include_str!("../templates/agent/Cargo.toml.tmpl");
 const AGENT_MAIN: &str = include_str!("../templates/agent/main.rs.tmpl");
 
-/// Where the giggle-* crates live, for the generated crate's path
-/// dependencies. Spike: the CLI must be built from this repository.
-const CRATES_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
-
-/// Where the skill crates live (one skill per crate). Spike: as above.
-const SKILLS_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../skills");
+/// Where the giggle-* crates live, relative to the moon workspace root, for
+/// the generated crate's path dependencies. Spike: the agent project must be
+/// inside this repository's workspace.
+const CRATES_DIR: &str = "crates";
 
 #[derive(Parser)]
 #[command(
@@ -237,30 +236,35 @@ fn generate_agent(project: &Path, agent: &AgentSection) -> Result<Generated> {
         None => Vec::new(),
     };
 
-    let crates_dir = Path::new(CRATES_DIR)
+    let workspace = moon::workspace_root(project)?;
+    let crates_dir = workspace
+        .join(CRATES_DIR)
         .canonicalize()
-        .context("locating the giggle-* crates")?;
+        .with_context(|| format!("locating the giggle-* crates in {}", workspace.display()))?;
     let crates_dir = crates_dir.to_string_lossy();
     if crates_dir.contains(['"', '\\']) {
         bail!("unsupported characters in the crates path {crates_dir}");
     }
+    // Shared skill and plugin crates are moon projects, named by id.
+    let projects = |id: &str| moon::project_root(&workspace, id);
     let max_turns = agent.max_turns.unwrap_or(DEFAULT_MAX_TURNS);
     if max_turns == 0 {
         bail!("`max_turns` must be at least 1");
     }
     let mut warnings = Vec::new();
-    let skills_dir = Path::new(SKILLS_DIR)
-        .canonicalize()
-        .context("locating the skill crates")?;
     let resolved = skills::resolve(
         project,
-        &skills_dir,
+        &projects,
         agent.skills.as_deref().unwrap_or_default(),
         &mut warnings,
     )?;
     let skills = skills::code(&resolved)?;
     let ux = ux_code(agent.ux.as_deref())?;
-    let plugins = plugins::resolve(project, agent.plugins.as_deref().unwrap_or_default())?;
+    let plugins = plugins::resolve(
+        project,
+        &projects,
+        agent.plugins.as_deref().unwrap_or_default(),
+    )?;
     let plugins_code = plugins::code(&plugins)?;
     let fill = |template: &str| {
         template

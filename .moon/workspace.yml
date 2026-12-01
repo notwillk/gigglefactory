@@ -3,9 +3,11 @@
 # avoids cargo build-lock contention between per-crate tasks).
 projects:
   root: "."
+  audit-log: "plugins/audit-log"
   cliagent: "test-agents/cliagent"
   mock-inference: "mock-services/mock-inference"
   giggleskillagent: "test-agents/giggleskillagent"
+  pirate-voice: "skills/pirate-voice"
   pluginagent: "test-agents/pluginagent"
   promptagent: "test-agents/promptagent"
   proxyagent: "test-agents/proxyagent"

@@ -3,6 +3,7 @@
 //! the spec hash, and the generated embedding code. See docs/design/skills.md.
 
 use crate::core_crates::{self, CoreCrate};
+use crate::moon::Projects;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -33,10 +34,10 @@ pub enum SkillEntry {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SkillTable {
-    /// A skill directory, relative to the project.
+    /// A skill directory inside the agent project, relative to it.
     path: Option<PathBuf>,
-    /// A skill crate under the repository's `skills/` (one skill each).
-    library: Option<String>,
+    /// A skill crate: the id of the moon project it is (one skill each).
+    project: Option<String>,
     /// A giggle skill name from the sidecar, or `"spec"` (path skills only).
     giggle: Option<String>,
 }
@@ -44,20 +45,20 @@ pub struct SkillTable {
 /// Where a skill comes from.
 enum Source<'a> {
     Path(&'a Path),
-    Library(&'a str),
+    Project(&'a str),
 }
 
 impl SkillEntry {
     fn source(&self) -> Result<Source<'_>> {
         match self {
             SkillEntry::Path(path) => Ok(Source::Path(path)),
-            SkillEntry::Table(table) => match (&table.path, &table.library) {
+            SkillEntry::Table(table) => match (&table.path, &table.project) {
                 (Some(path), None) => Ok(Source::Path(path)),
-                (None, Some(library)) if table.giggle.is_some() => bail!(
-                    "skill library `{library}`: `giggle` only applies to path skills (a skill crate chooses its own implementation)"
+                (None, Some(id)) if table.giggle.is_some() => bail!(
+                    "skill project `{id}`: `giggle` only applies to path skills (a skill crate chooses its own implementation)"
                 ),
-                (None, Some(library)) => Ok(Source::Library(library)),
-                _ => bail!("a `skills` table needs exactly one of `path` or `library`"),
+                (None, Some(id)) => Ok(Source::Project(id)),
+                _ => bail!("a `skills` table needs exactly one of `path` or `project`"),
             },
         }
     }
@@ -98,9 +99,12 @@ pub enum Implementation {
         crate_name: String,
         crate_dir: PathBuf,
     },
-    /// A skill crate: it embeds its own spec and chooses its own
-    /// implementation; the agent just calls its `skill()`.
-    Library(CoreCrate),
+    /// A skill crate (a moon project): it embeds its own spec and chooses its
+    /// own implementation; the agent just calls its `skill()`.
+    SkillCrate {
+        project: String,
+        krate: CoreCrate,
+    },
 }
 
 /// A validated static skill, ready to embed.
@@ -123,9 +127,9 @@ impl ResolvedSkill {
                 "skill {}: giggle skill {name} (crate {crate_name})",
                 self.name
             ),
-            Implementation::Library(library) => format!(
-                "skill {}: library {} (crate {})",
-                self.name, library.name, library.crate_name
+            Implementation::SkillCrate { project, krate } => format!(
+                "skill {}: project {project} (crate {})",
+                self.name, krate.crate_name
             ),
         }
     }
@@ -135,7 +139,7 @@ impl ResolvedSkill {
 /// spec drift) are appended to `warnings`.
 pub fn resolve(
     project: &Path,
-    skills_dir: &Path,
+    projects: Projects,
     entries: &[SkillEntry],
     warnings: &mut Vec<String>,
 ) -> Result<Vec<ResolvedSkill>> {
@@ -143,8 +147,8 @@ pub fn resolve(
     for entry in entries {
         let path = match entry.source()? {
             Source::Path(path) => path,
-            Source::Library(name) => {
-                let skill = library(skills_dir, name)?;
+            Source::Project(id) => {
+                let skill = skill_crate(projects, id)?;
                 if resolved.iter().any(|s| s.name == skill.name) {
                     bail!("duplicate skill name `{}`", skill.name);
                 }
@@ -182,21 +186,26 @@ pub fn resolve(
     Ok(resolved)
 }
 
-/// A skill crate under `skills_dir`: its spec (`spec/SKILL.md`) is
-/// validated here, and its name must match the library's.
-fn library(skills_dir: &Path, name: &str) -> Result<ResolvedSkill> {
-    let krate = core_crates::find(skills_dir, name, "skill library")?;
+/// A skill crate, the moon project `id`: its spec (`spec/SKILL.md`) is
+/// validated here, and its name must match the crate's directory.
+fn skill_crate(projects: Projects, id: &str) -> Result<ResolvedSkill> {
+    let krate = projects(id)
+        .and_then(|root| core_crates::at(&root))
+        .with_context(|| format!("skill project `{id}`"))?;
     let skill_md = krate.crate_dir.join("spec").join("SKILL.md");
     let text = fs::read_to_string(&skill_md)
-        .with_context(|| format!("skill library `{name}`: reading {}", skill_md.display()))?;
+        .with_context(|| format!("skill project `{id}`: reading {}", skill_md.display()))?;
     let skill = giggle_harness::skill::parse_skill_md(&text)
-        .map_err(|e| anyhow::anyhow!("skill library `{name}` ({}): {e}", skill_md.display()))?;
-    giggle_harness::skill::check_dir(&skill, name)
+        .map_err(|e| anyhow::anyhow!("skill project `{id}` ({}): {e}", skill_md.display()))?;
+    giggle_harness::skill::check_dir(&skill, &krate.name)
         .map_err(|e| anyhow::anyhow!("{}: {e}", skill_md.display()))?;
     Ok(ResolvedSkill {
         name: skill.name,
         files: Vec::new(),
-        implementation: Implementation::Library(krate),
+        implementation: Implementation::SkillCrate {
+            project: id.to_string(),
+            krate,
+        },
     })
 }
 
@@ -358,10 +367,10 @@ pub fn code(skills: &[ResolvedSkill]) -> Result<SkillsCode> {
         spec_count: 0,
     };
     for skill in skills {
-        if let Implementation::Library(library) = &skill.implementation {
-            out.deps.push_str(&library.dep_line()?);
+        if let Implementation::SkillCrate { krate, .. } = &skill.implementation {
+            out.deps.push_str(&krate.dep_line()?);
             out.constructors
-                .push_str(&format!("        {}::skill(),\n", library.ident()));
+                .push_str(&format!("        {}::skill(),\n", krate.ident()));
             continue;
         }
         let index = out.spec_count;
@@ -378,7 +387,7 @@ pub fn code(skills: &[ResolvedSkill]) -> Result<SkillsCode> {
         out.specs.push_str("        ],\n    },\n");
         match &skill.implementation {
             // Handled above: skill crates have no entry in SPECS.
-            Implementation::Library(_) => unreachable!(),
+            Implementation::SkillCrate { .. } => unreachable!(),
             Implementation::Spec => out.constructors.push_str(&format!(
                 "        giggle_harness::StaticSkill::spec(&SPECS[{index}]),\n"
             )),
@@ -443,8 +452,8 @@ mod tests {
             skills: Vec<SkillEntry>,
         }
         let t: T = toml::from_str(
-            r#"skills = ["a", { path = "b" }, { path = "c", giggle = "spec" }, { library = "d" },
-                { path = "e", library = "e" }, {}, { library = "f", giggle = "v1" }]"#,
+            r#"skills = ["a", { path = "b" }, { path = "c", giggle = "spec" }, { project = "d" },
+                { path = "e", project = "e" }, {}, { project = "f", giggle = "v1" }]"#,
         )
         .unwrap();
         assert!(matches!(t.skills[0].source().unwrap(), Source::Path(p) if p == Path::new("a")));
@@ -453,11 +462,11 @@ mod tests {
         assert_eq!(t.skills[2].choice(), Some("spec"));
         assert!(matches!(
             t.skills[3].source().unwrap(),
-            Source::Library("d")
+            Source::Project("d")
         ));
         let both = t.skills[4].source().err().unwrap().to_string();
         assert!(
-            both.contains("exactly one of `path` or `library`"),
+            both.contains("exactly one of `path` or `project`"),
             "{both}"
         );
         assert!(t.skills[5].source().is_err());
@@ -467,51 +476,67 @@ mod tests {
             "{giggle}"
         );
         assert!(toml::from_str::<T>(r#"skills = [{ path = "b", nope = 1 }]"#).is_err());
+        assert!(toml::from_str::<T>(r#"skills = [{ library = "b" }]"#).is_err());
     }
 
-    /// A `skills/` directory with one skill crate, `demo`.
-    fn skills_dir(skill_name: &str) -> PathBuf {
+    /// A workspace with one skill crate, the moon project `demo` at
+    /// `skills/demo`, whose spec is named `skill_name`.
+    fn workspace(skill_name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "giggle-skill-libs-{}-{skill_name}",
+            "giggle-skill-crates-{}-{skill_name}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("demo/spec")).unwrap();
+        fs::create_dir_all(dir.join("skills/demo/spec")).unwrap();
         fs::write(
-            dir.join("demo/Cargo.toml"),
+            dir.join("skills/demo/Cargo.toml"),
             "[package]\nname = \"skill-demo\"\n",
         )
         .unwrap();
         fs::write(
-            dir.join("demo/spec/SKILL.md"),
+            dir.join("skills/demo/spec/SKILL.md"),
             format!("---\nname: {skill_name}\ndescription: A demo.\n---\nbody\n"),
         )
         .unwrap();
         dir
     }
 
-    fn library_entry(name: &str) -> SkillEntry {
+    fn project_entry(id: &str) -> SkillEntry {
         SkillEntry::Table(SkillTable {
             path: None,
-            library: Some(name.into()),
+            project: Some(id.into()),
             giggle: None,
         })
     }
 
+    /// Resolve with a fake `moon project`: ids are directories under
+    /// `<workspace>/skills`.
+    fn resolve_in(workspace: &Path, entries: &[SkillEntry]) -> Result<Vec<ResolvedSkill>> {
+        let projects = |id: &str| -> Result<PathBuf> {
+            let root = workspace.join("skills").join(id);
+            if root.is_dir() {
+                Ok(root)
+            } else {
+                bail!("no moon project `{id}`")
+            }
+        };
+        resolve(Path::new("."), &projects, entries, &mut Vec::new())
+    }
+
+    fn error(workspace: &Path, entries: &[SkillEntry]) -> String {
+        resolve_in(workspace, entries)
+            .err()
+            .map(|e| format!("{e:#}"))
+            .unwrap_or_default()
+    }
+
     #[test]
-    fn library_skills_resolve_and_call_the_crate() {
-        let dir = skills_dir("demo");
-        let mut warnings = Vec::new();
-        let resolved = resolve(
-            Path::new("."),
-            &dir,
-            &[library_entry("demo")],
-            &mut warnings,
-        )
-        .unwrap();
+    fn skill_crates_resolve_by_project_and_call_the_crate() {
+        let dir = workspace("demo");
+        let resolved = resolve_in(&dir, &[project_entry("demo")]).unwrap();
         assert_eq!(
             resolved[0].summary(),
-            "skill demo: library demo (crate skill-demo)"
+            "skill demo: project demo (crate skill-demo)"
         );
         let code = code(&resolved).unwrap();
         assert_eq!(code.spec_count, 0);
@@ -519,41 +544,17 @@ mod tests {
         assert_eq!(code.constructors, "        skill_demo::skill(),\n");
         assert!(code.deps.starts_with("skill-demo = { path = "));
 
-        let err = resolve(
-            Path::new("."),
-            &dir,
-            &[library_entry("demo"), library_entry("demo")],
-            &mut warnings,
-        )
-        .err()
-        .unwrap()
-        .to_string();
+        let err = error(&dir, &[project_entry("demo"), project_entry("demo")]);
         assert_eq!(err, "duplicate skill name `demo`");
-        let err = resolve(
-            Path::new("."),
-            &dir,
-            &[library_entry("nope")],
-            &mut warnings,
-        )
-        .err()
-        .unwrap()
-        .to_string();
-        assert_eq!(err, "no skill library `nope` (available: demo)");
+        let err = error(&dir, &[project_entry("nope")]);
+        assert!(err.contains("no moon project `nope`"), "{err}");
         fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn a_library_spec_must_be_named_after_the_library() {
-        let dir = skills_dir("other");
-        let err = resolve(
-            Path::new("."),
-            &dir,
-            &[library_entry("demo")],
-            &mut Vec::new(),
-        )
-        .err()
-        .unwrap()
-        .to_string();
+    fn a_skill_crate_spec_must_be_named_after_its_directory() {
+        let dir = workspace("other");
+        let err = error(&dir, &[project_entry("demo")]);
         assert!(err.contains("other"), "{err}");
         fs::remove_dir_all(dir).unwrap();
     }

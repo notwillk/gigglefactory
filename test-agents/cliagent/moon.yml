@@ -1,3 +1,5 @@
 # A test agent: build, e2e and their check levels come from
 # .moon/tasks/test-agent.yml.
 tags: ["test-agent"]
+# Shared crates this agent includes, by moon project id (see giggleagent.toml).
+dependsOn: ["pirate-voice"]
