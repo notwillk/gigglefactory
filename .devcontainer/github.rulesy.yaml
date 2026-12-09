@@ -53,3 +53,39 @@ rules:
       fi
       git config --global user.email "$(gh api user --jq '(.id | tostring) + "+" + .login + "@users.noreply.github.com"')"
     hint: Run `gh auth login --hostname github.com` so it can be filled in from your GitHub account, or run `git config --global user.email "you@example.com"`.
+
+  # gh-stack (https://github.com/github/gh-stack): the `gh stack` extension for
+  # stacked pull requests, and its agent skill for Claude Code and Codex at user
+  # scope. Both come from the same release. To upgrade, change GH_STACK_VERSION
+  # in both rules. gh refuses API calls until it is logged in, so these warn.
+  - name: gh stack extension is pinned to the workspace version
+    severity: warn
+    check: |
+      GH_STACK_VERSION=0.3.0
+      gh extension list 2>/dev/null |
+        awk -F'\t' -v ver="v$GH_STACK_VERSION" '$2 == "github/gh-stack" && $3 == ver { found = 1 } END { exit !found }'
+    fix: |
+      set -euo pipefail
+      GH_STACK_VERSION=0.3.0
+      gh extension remove stack </dev/null >/dev/null 2>&1 || true
+      gh extension install github/gh-stack --pin "v$GH_STACK_VERSION" </dev/null
+    hint: Run `gh auth login --hostname github.com`, then `gh extension install github/gh-stack --pin v0.3.0`.
+    timeout: 5m
+
+  - name: gh-stack skill is installed for the pinned version
+    severity: warn
+    check: |
+      GH_STACK_VERSION=0.3.0
+      gh skill list --scope user --json skillName,version,agentHosts 2>/dev/null |
+        jq -e --arg ver "v$GH_STACK_VERSION" '
+          [.[] | select(.skillName == "gh-stack" and .version == $ver) | .agentHosts[]] as $hosts
+          | ($hosts | index("claude-code")) and ($hosts | index("codex"))' >/dev/null
+    fix: |
+      set -euo pipefail
+      GH_STACK_VERSION=0.3.0
+      for agent in claude-code codex; do
+        gh skill install github/gh-stack gh-stack --pin "v$GH_STACK_VERSION" \
+          --agent "$agent" --scope user --force </dev/null
+      done
+    hint: Run `gh auth login --hostname github.com`, then `gh skill install github/gh-stack gh-stack --pin v0.3.0 --agent claude-code --scope user` (and again with `--agent codex`).
+    timeout: 5m
