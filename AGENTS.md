@@ -1,8 +1,10 @@
 # gigglefactory
 
 Work happens inside the devcontainer (`.devcontainer/`). The tools it provides
-are moon (the moonrepo CLI), make, gh and git. Assume these are present, not the
-host's tools.
+are moon (the moonrepo CLI), make, gh, git and openspec (the OpenSpec CLI, with
+its agent skills installed globally, bash completions, and telemetry off).
+Assume these are present, not the host's tools. The project's OpenSpec config
+and specs are in [openspec/](openspec/).
 
 - **Designing or building any part of gigglefactory** (compiler, layers,
   skills, plugins): read [docs/design/overview.md](docs/design/overview.md)

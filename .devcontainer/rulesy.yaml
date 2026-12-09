@@ -3,3 +3,4 @@ rules:
   - remote: moon.rulesy.yaml
   - remote: rust.rulesy.yaml
   - remote: github.rulesy.yaml
+  - remote: openspec.rulesy.yaml

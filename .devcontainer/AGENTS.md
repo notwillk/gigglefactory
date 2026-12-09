@@ -21,8 +21,10 @@ file for each area.
    `- remote: <area>.rulesy.yaml` line to `rulesy.yaml`. Includes run in the
    order they are listed, so put the new line after any area it depends on.
 2. **Write the rule.** Give it a `name`, a `check`, a `fix`, and a `timeout`
-   if the install is slow. `moon.rulesy.yaml` shows a pinned download and
-   `github.rulesy.yaml` shows an apt repository.
+   if the install is slow. `moon.rulesy.yaml` shows a pinned download,
+   `github.rulesy.yaml` shows an apt repository, and `openspec.rulesy.yaml`
+   shows an upstream install script pinned by checksum, plus per-user setup
+   (skills, shell completions) that runs as `vscode` without `sudo`.
    - The `check` decides whether the tool is present. Rulesy runs it on every
      container start, so keep it fast and free of side effects. Where you can,
      compare against the exact version string, as the moon rule does.
