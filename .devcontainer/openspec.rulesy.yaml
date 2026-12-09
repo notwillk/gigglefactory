@@ -1,0 +1,74 @@
+# OpenSpec (spec-driven development): its CLI, agent skills, and bash
+# completions.
+#
+# The CLI is upstream's standalone binary (no Node.js), installed by
+# upstream's own installer, https://openspec.dev/cli/install.sh (the same
+# file as scripts/binary/install.sh in github.com/Fission-AI/OpenSpec). The
+# script is taken from the release tag and pinned by SHA-256, and it verifies
+# the binary against that release's SHA256SUMS before installing it.
+#
+# To upgrade, change OPENSPEC_VERSION in every rule below, and update
+# INSTALLER_SHA256 to the sha256sum of scripts/binary/install.sh at the new
+# tag.
+rules:
+  - name: OpenSpec CLI is pinned to the workspace version
+    check: |
+      OPENSPEC_VERSION=2.3.0
+      [ "$(openspec --version 2>/dev/null)" = "$OPENSPEC_VERSION" ]
+    fix: |
+      set -euo pipefail
+      OPENSPEC_VERSION=2.3.0
+      INSTALLER_SHA256=e95c9059ac3fcdecaab379104eac9602505f2b55f2cab755776239e7a71c7aca
+      tmp=$(mktemp -d)
+      trap 'rm -rf -- "$tmp"' EXIT
+      installer="$tmp/install.sh"
+      curl --proto '=https' --tlsv1.2 --fail --show-error --location --output "$installer" \
+        "https://raw.githubusercontent.com/Fission-AI/OpenSpec/v$OPENSPEC_VERSION/scripts/binary/install.sh"
+      echo "$INSTALLER_SHA256  $installer" | sha256sum --check --quiet
+      sudo -n env OPENSPEC_VERSION="v$OPENSPEC_VERSION" OPENSPEC_INSTALL_DIR=/usr/local/bin sh "$installer"
+    timeout: 10m
+
+  # Agent skills, global to this container (every project), for Claude Code
+  # and Codex: one shared copy in ~/.agents/skills (which Codex reads), linked
+  # from ~/.claude/skills. The check finds them by source in
+  # ~/.agents/.skill-lock.json, and asks `openspec update --dry-run` whether
+  # they match the installed CLI (it notes "global-skills" when any is stale
+  # or missing). It doesn't read the lock's per-skill `ref`: other skill
+  # installers that share the lock (e.g. `gh skill install` for gh-stack)
+  # rewrite it without that field. The fix leaves the repo's openspec/ as it
+  # is.
+  - name: OpenSpec skills are installed for the pinned version
+    check: |
+      lock="$HOME/.agents/.skill-lock.json"
+      [ -f "$lock" ] || exit 1
+      names=$(jq -r '.skills | to_entries[] | select(.value.source == "Fission-AI/OpenSpec") | .key' "$lock")
+      [ -n "$names" ] || exit 1
+      for name in $names; do
+        [ -f "$HOME/.agents/skills/$name/SKILL.md" ] && [ -e "$HOME/.claude/skills/$name" ] || exit 1
+      done
+      cd ..
+      OPENSPEC_TELEMETRY=0 openspec update --dry-run --json 2>/dev/null |
+        jq -e '([.notes[] | select(.code == "global-skills")] | length) == 0 and (.failures | length) == 0' >/dev/null
+    fix: |
+      set -euo pipefail
+      cd ..
+      openspec init --tools claude,codex --scope global --no-animation --no-copilot-cloud --force . </dev/null
+    timeout: 5m
+
+  # Bash completions, user-local, sourced from ~/.bashrc (between
+  # OPENSPEC:START and OPENSPEC:END). The check compares the installed script
+  # with what this openspec generates, so it follows upgrades; telemetry is
+  # off for that one call, since checks run on every container start.
+  - name: OpenSpec bash completions are installed
+    check: |
+      script="$HOME/.local/share/bash-completion/completions/openspec"
+      [ -f "$script" ] && grep -q '^# OPENSPEC:START' "$HOME/.bashrc" &&
+        [ "$(cat "$script")" = "$(OPENSPEC_TELEMETRY=0 openspec completion generate bash 2>/dev/null)" ]
+    fix: |
+      set -euo pipefail
+      # install keeps a different existing script as openspec.backup-*, and
+      # the .bashrc block sources every file in that directory, so remove the
+      # old script first.
+      rm -f -- "$HOME/.local/share/bash-completion/completions/openspec"
+      openspec completion install bash </dev/null
+    timeout: 2m

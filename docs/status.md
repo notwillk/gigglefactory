@@ -422,3 +422,4 @@ Spike shortcuts:
 | #16 | Skill crates: `skills/pirate-voice` (one skill per crate), `{ library = "..." }` skills entries, cliagent and pluginagent use it |
 | #17 | Plugins by path (`{ path }`, a crate anywhere) or inline (`{ file }`, a `.rs` file in the project); tool-policy moves inline into pluginagent |
 | #18 | moon project boundaries: shared crates are moon projects named by id (`{ project = ... }`, `dependsOn`), `[workspace.dependencies]` in Cargo, e2e on `$MOON_WORKSPACE_ROOT`; vendored moonrepo `debug-task` skill |
+| — | Devcontainer: the OpenSpec CLI 2.3.0 (standalone installer, pinned), its global agent skills (claude, codex) and bash completions, via `.devcontainer/openspec.rulesy.yaml`; the project's `openspec/` config |
