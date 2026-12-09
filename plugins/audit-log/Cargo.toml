@@ -1,15 +1,15 @@
-# Core plugin `audit-log`: every agent event as one JSON line in a file.
-# Fields are explicit rather than inherited from the workspace, because
-# generated giggleagent crates outside the workspace depend on this crate.
+# Plugin crate `audit-log` (moon project `audit-log`): every agent event as
+# one JSON line in a file. Agent projects include it with
+# `plugins = [{ project = "audit-log" }]`.
 [package]
 name = "giggle-plugin-audit-log"
 version = "0.1.0"
-edition = "2024"
-license = "MIT"
-publish = false
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
 
 [dependencies]
-giggle-harness = { path = "../../crates/giggle-harness" }
+giggle-harness.workspace = true
 serde_json = "1.0.154"
 
 [dev-dependencies]

@@ -1,13 +1,13 @@
 # Agent project manifest for gigglefactory (spike format).
 [agent]
 name = "pluginagent"
-# The pirate-voice skill crate (skills/pirate-voice), shared by test agents.
-skills = [{ library = "pirate-voice" }]
+# The pirate-voice skill crate, by its moon project id (in dependsOn).
+skills = [{ project = "pirate-voice" }]
 ux = ["cli"]
-# Plugins, in order: a plugin crate by path (audit-log, which needs
+# Plugins, in order: a plugin crate by moon project id (audit-log, which needs
 # AUDIT_LOG_PATH), and an inline plugin, a Rust file in this project
 # (tool-policy, which reads an optional TOOL_POLICY_DENY).
 plugins = [
-  { path = "../../plugins/audit-log" },
+  { project = "audit-log" },
   { file = "plugins/tool_policy.rs" },
 ]

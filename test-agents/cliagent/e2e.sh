@@ -4,20 +4,20 @@
 # or real credentials.
 set -euo pipefail
 
-here=$(cd "$(dirname "$0")" && pwd)
-source "$here/../e2e-lib.sh"
+source "$MOON_WORKSPACE_ROOT/test-agents/e2e-lib.sh"
 
 start_mock key-a
 
+# A declared dependsOn project, read from the workspace root.
 skill_md="$root/skills/pirate-voice/spec/SKILL.md"
 awk 'f >= 2 { print } /^---$/ { f++ }' "$skill_md" | sed '/./,$!d' >"$work/skill-body.md"
 : >"$work/empty"
 echo "# checks"
 
 "$factory" check "$here" >"$work/check.out" || fail "check: $(cat "$work/check.out")"
-grep -qx 'skill pirate-voice: library pirate-voice (crate skill-pirate-voice)' "$work/check.out" \
+grep -qx 'skill pirate-voice: project pirate-voice (crate skill-pirate-voice)' "$work/check.out" \
   || fail "check summary: $(cat "$work/check.out")"
-pass "pirate-voice comes from its skill crate (skills/pirate-voice)"
+pass "pirate-voice comes from its skill crate, the moon project pirate-voice"
 
 code=$(cli message "$work/empty" -m "talk like a pirate")
 [ "$code" = 0 ] || fail "message: exit $code"

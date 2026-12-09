@@ -585,6 +585,7 @@ dependencies = [
  "clap",
  "giggle-harness",
  "serde",
+ "serde_json",
  "sha2",
  "toml",
 ]

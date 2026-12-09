@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # Hermetic end-to-end test: pluginagent compiles in two plugins, one of each
-# form: audit-log, a plugin crate by path (observes every agent event, as
-# JSONL), and tool-policy, an inline plugin in plugins/tool_policy.rs (blocks
-# denied tools). Checked against mock-inference, which calls the `skill`
-# tool. No network or real credentials.
+# form: audit-log, a plugin crate by moon project id (observes every agent
+# event, as JSONL), and tool-policy, an inline plugin in
+# plugins/tool_policy.rs (blocks denied tools). Checked against
+# mock-inference, which calls the `skill` tool. No network or real credentials.
 set -euo pipefail
 
-here=$(cd "$(dirname "$0")" && pwd)
-source "$here/../e2e-lib.sh"
+source "$MOON_WORKSPACE_ROOT/test-agents/e2e-lib.sh"
 
 start_mock key-a
 
+# A declared dependsOn project, read from the workspace root.
 skill_md="$root/skills/pirate-voice/spec/SKILL.md"
 awk 'f >= 2 { print } /^---$/ { f++ }' "$skill_md" | sed '/./,$!d' >"$work/skill-body.md"
 : >"$work/empty"
@@ -23,7 +23,7 @@ echo "# checks"
 "$factory" check "$here" >"$work/check.out" || fail "check: $(cat "$work/check.out")"
 grep -qx 'plugins: audit-log (crate giggle-plugin-audit-log), tool_policy (file plugins/tool_policy.rs)' \
   "$work/check.out" || fail "check summary: $(cat "$work/check.out")"
-pass "check lists the plugins in manifest order: a crate by path, then an inline file"
+pass "check lists the plugins in manifest order: a crate by moon project, then an inline file"
 
 export AUDIT_LOG_PATH="$work/allowed.jsonl"
 code=$(cli allowed "$work/empty" -m "talk like a pirate")
@@ -86,10 +86,11 @@ bad_plugins() {
   set -e
   [ "$code" != 0 ] && grep -qE "$2" "$work/plugins.out" || fail "plugins = $1: exit $code, $(cat "$work/plugins.out")"
 }
-bad_plugins '[{ path = "nope" }]' 'has no Cargo.toml'
+bad_plugins '[{ project = "nope" }]' 'no moon project `nope`'
 bad_plugins '[{ file = "plugins/missing.rs" }]' 'not found'
-bad_plugins '["audit-log"]' 'not a name'
-bad_plugins "[{ path = \"$root/plugins/audit-log\" }, { path = \"$root/plugins/audit-log\" }]" 'more than once'
-pass "the compiler rejects a path with no crate, a missing file, a bare name, and a duplicate"
+bad_plugins '["audit-log"]' 'not a bare name'
+bad_plugins '[{ project = "audit-log" }, { project = "audit-log" }]' 'more than once'
+bad_plugins '[{ path = "plugins/x" }]' 'unknown field|did not match any variant'
+pass "the compiler rejects an unknown project, a missing file, a bare name, a duplicate, and a path"
 
 echo "# all checks passed"

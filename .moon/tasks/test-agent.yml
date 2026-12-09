@@ -1,6 +1,6 @@
 # Tasks for every test agent: projects tagged `test-agent` in their moon.yml
 # inherit them. A test agent is an agent project (giggleagent.toml) with a
-# hermetic e2e.sh that sources ../e2e-lib.sh.
+# hermetic e2e.sh that sources $MOON_WORKSPACE_ROOT/test-agents/e2e-lib.sh.
 inheritedBy:
   tags: ["test-agent"]
 
@@ -16,6 +16,9 @@ tasks:
   # writing bin/<name> in parallel ("Text file busy").
   e2e:
     command: "bash e2e.sh"
+    # The project's files, plus the shared e2e library (a workspace-root
+    # path), so a change to either marks this e2e affected.
+    inputs: ["**/*", "/test-agents/e2e-lib.sh"]
     deps: ["~:build", "root:build"]
     options:
       cache: false

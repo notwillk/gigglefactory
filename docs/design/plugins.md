@@ -94,7 +94,7 @@ there is no dynamic loading. It implements `Plugin` and exports
 forms:
 
 - **A plugin crate,** which depends on `giggle-harness` and can have any
-  other dependencies. It can live anywhere: shared ones live in the
+  other dependencies. It's a moon project; shared ones live in the
   repository's `plugins/` directory.
 - **An inline plugin:** a single `.rs` file in the agent project, compiled
   into the giggleagent as a module. It can use `giggle_harness` and std,
@@ -106,18 +106,24 @@ reads in `plugin()` (for example `AUDIT_LOG_PATH`). Nothing a plugin needs
 at run time is baked into the build. If `plugin()` returns an error, the
 giggleagent stops at startup with exit code 2.
 
-**The manifest** lists plugins in order, each as a crate by path or a
-file, both relative to the project:
+**The manifest** lists plugins in order, each as a plugin crate by its moon
+project id, or as a file inside the agent project:
 
 ```toml
 plugins = [
-  { path = "../../plugins/audit-log" },   # a plugin crate
-  { file = "plugins/tool_policy.rs" },    # an inline plugin
+  { project = "audit-log" },             # a plugin crate (a moon project)
+  { file = "plugins/tool_policy.rs" },   # an inline plugin
 ]
 ```
 
-The file's name, without `.rs`, must be a Rust identifier. Listing the same
-crate or file twice is an error, and so is a bare name.
+- **A plugin crate is a moon project.** The agent project lists it in its
+  `moon.yml` `dependsOn`, and the compiler resolves the id with
+  `moon project <id>`. Nothing in an agent project reaches into another
+  project with `../`.
+- **An inline file** must have a name, without `.rs`, that is a Rust
+  identifier.
+- **Errors:** listing the same crate or file twice, a bare name, and an
+  unknown project id.
 
 **UX adapters** run the agent through `AgentDefinition::run`, which puts the
 plugins' hooks into the loop and delivers events to them. No adapter can

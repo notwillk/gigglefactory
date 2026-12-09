@@ -5,8 +5,7 @@
 # compiler validates skills. No network or real credentials.
 set -euo pipefail
 
-here=$(cd "$(dirname "$0")" && pwd)
-source "$here/../e2e-lib.sh"
+source "$MOON_WORKSPACE_ROOT/test-agents/e2e-lib.sh"
 
 # start_agent <name> [agent args...]: starts a skillagent; sets $agent_url.
 start_agent() {
@@ -90,10 +89,12 @@ jq -n -e --rawfile o "$work/run.out" --rawfile b "$work/skill-body.md" '$o == ("
   || fail "run: stdout $(cat "$work/run.out")"
 pass "with ux = [openai, cli], skillagent -m \"message\" answers on the command line while no arguments still serves"
 
+# copy_project: the agent project's own files (not .giggle/, which holds
+# $work, or bin/) into $work/project.
 copy_project() {
   rm -rf "$work/project"
-  cp -R "$here" "$work/project"
-  rm -rf "$work/project/.giggle" "$work/project/bin"
+  mkdir "$work/project"
+  cp -R "$here/giggleagent.toml" "$here/instructions.md" "$here/skills" "$work/project/"
 }
 
 copy_project

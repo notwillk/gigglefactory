@@ -1,0 +1,5 @@
+# Plugin crate `audit-log`. Agent projects include it by this project's id,
+# `plugins = [{ project = "audit-log" }]`, and list it in their `dependsOn`.
+# It's a member of the Cargo workspace, so the root project's cargo tasks
+# build, lint and test it.
+tags: ["plugin"]

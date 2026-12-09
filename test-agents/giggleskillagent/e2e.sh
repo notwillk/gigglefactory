@@ -4,8 +4,7 @@
 # against mock-inference that the giggle skill runs and matches the spec.
 set -euo pipefail
 
-here=$(cd "$(dirname "$0")" && pwd)
-source "$here/../e2e-lib.sh"
+source "$MOON_WORKSPACE_ROOT/test-agents/e2e-lib.sh"
 
 start_mock key-a
 

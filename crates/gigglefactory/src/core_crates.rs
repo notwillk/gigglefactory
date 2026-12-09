@@ -1,13 +1,13 @@
-//! Crates found by directory: skill crates (`skills/<name>`, by name) and
-//! plugin crates (by path from the manifest).
+//! Shared crates (plugin and skill crates): moon projects that an agent
+//! project includes by project id (see `moon.rs`).
 
 use anyhow::{Context, Result, bail};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// A crate found by name or path.
+/// A shared crate, read from its directory.
 pub struct CoreCrate {
-    /// The name the manifest uses (the directory's name).
+    /// The directory's name.
     pub name: String,
     /// The `[package] name` from its Cargo.toml.
     pub crate_name: String,
@@ -29,24 +29,6 @@ impl CoreCrate {
         }
         Ok(format!("{} = {{ path = \"{dir}\" }}\n", self.crate_name))
     }
-}
-
-/// Find the crate `name` under `dir`. `kind` names it in errors (e.g.
-/// "plugin", "skill library"); an unknown name lists what's available.
-pub fn find(dir: &Path, name: &str, kind: &str) -> Result<CoreCrate> {
-    let crate_dir = dir.join(name);
-    let cargo_toml = crate_dir.join("Cargo.toml");
-    let valid_name = !name.is_empty()
-        && name
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
-    if !valid_name || !cargo_toml.is_file() {
-        bail!(
-            "no {kind} `{name}` (available: {})",
-            available(dir).join(", ")
-        );
-    }
-    at(&crate_dir)
 }
 
 /// The crate in `crate_dir` (which must hold a Cargo.toml); its name is the
@@ -80,17 +62,4 @@ pub fn at(crate_dir: &Path) -> Result<CoreCrate> {
         crate_name,
         crate_dir,
     })
-}
-
-/// The crates under `dir`, sorted.
-fn available(dir: &Path) -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|entry| entry.path().join("Cargo.toml").is_file())
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .collect();
-    names.sort();
-    names
 }
